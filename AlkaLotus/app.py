@@ -142,7 +142,7 @@ st.sidebar.markdown("</div>", unsafe_allow_html=True)
 st.sidebar.divider()
 
 st.sidebar.title("☘️ PhytoInsight Platform.")
-st.sidebar.markdown("<div style='text-align: justify; font-size: 0.9em;'><b>Nền tảng tin sinh học</b>  tích hợp dữ liệu nghiên cứu tương tác Alkaloid lá sen hướng đích enzyme AChE và BACE1 trong nghiên cứu Alzheimer và tính toán đa chất.</div>", unsafe_allow_html=True)
+st.sidebar.markdown("<div style='text-align: justify; font-size: 0.9em;'><b>Nền tảng tin sinh học</b>  tích hợp dữ liệu nghiên cứu tương tác Alkaloid lá sen hướng đích enzyme AChE và BACE1 trong nghiên cứu Alzheimer và tính toán đa chất..</div>", unsafe_allow_html=True)
 
 st.sidebar.divider()
 page = st.sidebar.radio(
