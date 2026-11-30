@@ -579,557 +579,820 @@ nghiên cứu Alzheimer từ thảo dược tự nhiên.
                        file_name=f"AlkaLotus_Report_{selected_data['Name']}.txt", 
                        mime="text/plain")
 
-# --- MODULE 4: PHÂN TÍCH CẤU TRÚC & TƯƠNG ĐỒNG ĐA THÔNG SỐ ---
+# --- MODULE 4: PHÂN TÍCH TƯƠNG ĐỒNG CẤU TRÚC PHÂN TỬ BẰNG TANIMOTO ---
 elif (
-    page
-    in [
+    page in [
         "4. Phân tích cấu trúc",
-        (
-            "4. Phân tích Cấu trúc & Tương đồng Đa thông số (Tanimoto Liên"
-            " tục)"
-        ),
+        "4. Phân tích Cấu trúc & Tương đồng Đa thông số (Tanimoto Liên tục)",
     ]
     or "4. Phân tích" in page
 ):
-    import numpy as np
     import pandas as pd
     import plotly.express as px
     import streamlit as st
 
-    # --- ĐOẠN CSS XÓA TRIỆT ĐỂ NÚT CỘNG (+) VÀ TRỪ (-) ---
+    # RDKit là lõi tính fingerprint và Tanimoto. Không thay bằng công thức
+    # trên MW/LogP/Delta-G vì đó không phải Tanimoto cấu trúc phân tử.
+    try:
+        from rdkit import Chem, DataStructs
+        from rdkit.Chem import (
+            Crippen,
+            Descriptors,
+            Lipinski,
+            rdFingerprintGenerator,
+            rdMolDescriptors,
+        )
+    except ImportError:
+        st.error(
+            "Module 4 cần RDKit để đọc SMILES, tạo Morgan fingerprint và tính "
+            "Tanimoto. Hãy thêm `rdkit>=2024.3.1` vào requirements.txt rồi "
+            "triển khai lại ứng dụng."
+        )
+        st.code("rdkit>=2024.3.1", language="text")
+        st.stop()
+
+    st.title("🧬 Module 4: Tương đồng cấu trúc phân tử – Tanimoto")
     st.markdown(
-        """
-        <style>
-        button[data-testid="stNumberInputStepDown"],
-        button[data-testid="stNumberInputStepUp"] {
-            display: none !important;
-        }
-        </style>
-    """,
-        unsafe_allow_html=True,
+        "Module này tính **độ tương đồng cấu trúc** từ SMILES bằng Morgan "
+        "fingerprint. Các descriptor hóa lý và điểm docking được tính/hiển thị "
+        "riêng, không trộn vào hệ số Tanimoto."
     )
 
-    st.title(
-        "🧬 Module 4: Phân tích Cấu trúc & Tương đồng Đa thông số (Tanimoto Liên"
-        " tục)"
-    )
-
-    # --- HƯỚNG DẪN MODULE 4 ---
     with st.sidebar:
         st.markdown("---")
         st.markdown("### 📖 Hướng dẫn Module 4")
-        st.info("""
-        **Mục tiêu:** Đo lường và đánh giá độ tương đồng hóa lý - sinh học đa thông số giữa các hợp chất thử nghiệm với các thuốc đối chứng chuẩn (Donepezil & Verubecestat) bằng mô hình Tanimoto Liên tục (Continuous Tanimoto).
+        st.info(
+            "**Các bước thực hiện:**\n"
+            "1. Kiểm tra SMILES của 7 alkaloid và hai thuốc đối chứng.\n"
+            "2. Có thể sửa SMILES hoặc thêm hợp chất mới trong bảng.\n"
+            "3. Hệ thống tạo Morgan fingerprint (radius = 2, 2048 bit).\n"
+            "4. Xem bảng so sánh, biểu đồ và ma trận Tanimoto.\n\n"
+            "**Lưu ý:** Tanimoto phản ánh độ giống nhau về cấu trúc theo "
+            "fingerprint đã chọn; không chứng minh hoạt tính ức chế hoặc hiệu quả điều trị."
+        )
 
-        **Các bước thực hiện:**
-        1. **Nhập thông số:** Khai báo số lượng hợp chất và tùy chỉnh các chỉ số hóa lý (MW, LogP, TPSA, HBD, HBA) cùng năng lượng liên kết ($\Delta G$).
-        2. **So sánh Tanimoto:** Quan sát Bảng kết quả và Biểu đồ cột để xác định hợp chất có độ tương đồng cao nhất với thuốc đối chứng (tiệm cận 1.0).
-        3. **Đánh giá SAR & Heatmap:** Phân tích Ma trận Tương đồng Toàn diện và Biểu đồ Tương quan Đặc tính - Hoạt tính (SAR) để lựa chọn ứng viên tiềm năng nhất.
-        """)
-
-    st.markdown("""
-    **Cơ sở Khoa học Hóa tin học Cải tiến:**
-    Nhằm tránh các lỗi nghiêm trọng khi giải mã chuỗi cấu trúc (SMILES), hệ thống áp dụng mô hình toán học **Tanimoto Liên tục (Continuous Tanimoto / Ruzicka Similarity)**.
-    * **Đầu vào:** Hệ thống số hóa phân tử dựa trên các vector thông số (MW, LogP, TPSA, HBD, HBA, năng lượng liên kết).
-    * **Xử lý:** Dữ liệu được chuẩn hóa (Min-Max Scaling) để các thông số có đơn vị khác nhau đóng góp công bằng vào phép tính.
-    * **Đầu ra:** Đo lường chính xác mức độ tương đồng toàn diện giữa hợp chất thử nghiệm với các thuốc đối chứng chuẩn.
-    """)
-
-    # 1. Định nghĩa 2 Thuốc Đối chứng Chuẩn
-    REF_DRUGS = {
-        "Donepezil (Chuẩn AChE)": {
-            "MW": 379.50,
-            "LogP": 4.27,
-            "TPSA": 38.8,
-            "HBD": 0.0,
-            "HBA": 4.0,
-            "ΔG AChE": -7.9,
-            "ΔG BACE1": -8.9,
-        },
-        "Verubecestat (Chuẩn BACE1)": {
-            "MW": 409.41,
-            "LogP": 1.15,
-            "TPSA": 104.9,
-            "HBD": 2.0,
-            "HBA": 6.0,
-            "ΔG AChE": -8.5,
-            "ΔG BACE1": -8.5,
-        },
-    }
-
-    # 2. Giao diện Nhập liệu Thông số
-    st.subheader("⚙️ Nhập thông số Hợp chất Thử nghiệm")
-    st.info(
-        "💡 Nhập trực tiếp các chỉ số hóa lý và năng lượng. Hệ thống sẽ tự động"
-        " tổng hợp để tính toán độ tương đồng Tanimoto đa chiều."
+    st.markdown("### 1. Phương pháp tính")
+    st.latex(r"T(A,B)=\frac{|A\cap B|}{|A\cup B|}=\frac{c}{a+b-c}")
+    st.caption(
+        "A và B là tập bit bật trong hai Morgan fingerprints; a và b là số bit "
+        "bật của từng fingerprint, c là số bit bật chung. Cấu hình cố định: "
+        "Morgan radius 2 (ECFP4-like), 2048 bit, có xét thông tin lập thể."
     )
 
-    num_comp = st.number_input(
-        "Số lượng hợp chất cần phân tích:", min_value=1, max_value=15, value=2
+    # SMILES isomeric và CID mặc định lấy theo bản ghi PubChem.
+    # Nornuciferine ở đây là (-)-O-nornuciferine, CID 197017 theo lựa chọn
+    # cấu trúc Tomita của nhóm; không phải N-Nornuciferine.
+    default_compounds = pd.DataFrame(
+        [
+            {
+                "Hợp chất": "Nuciferine",
+                "PubChem CID": "10146",
+                "SMILES": "CN1CCC2=CC(=C(C3=C2[C@H]1CC4=CC=CC=C43)OC)OC",
+            },
+            {
+                "Hợp chất": "Nornuciferine",
+                "PubChem CID": "197017",
+                "SMILES": "CN1CCC2=CC(=C(C3=C2[C@H]1CC4=CC=CC=C43)OC)O",
+            },
+            {
+                "Hợp chất": "Pronuciferine",
+                "PubChem CID": "200480",
+                "SMILES": "CN1CCC2=CC(=C(C3=C2[C@H]1CC34C=CC(=O)C=C4)OC)OC",
+            },
+            {
+                "Hợp chất": "Roemerine",
+                "PubChem CID": "119204",
+                "SMILES": "CN1CCC2=CC3=C(C4=C2[C@H]1CC5=CC=CC=C54)OCO3",
+            },
+            {
+                "Hợp chất": "Neferine",
+                "PubChem CID": "159654",
+                "SMILES": "CN1CCC2=CC(=C(C=C2[C@H]1CC3=CC=C(C=C3)OC)OC4=C(C=CC(=C4)C[C@@H]5C6=CC(=C(C=C6CCN5C)OC)OC)O)OC",
+            },
+            {
+                "Hợp chất": "Liensinine",
+                "PubChem CID": "160644",
+                "SMILES": "CN1CCC2=CC(=C(C=C2[C@H]1CC3=CC=C(C=C3)O)OC4=C(C=CC(=C4)C[C@@H]5C6=CC(=C(C=C6CCN5C)OC)OC)O)OC",
+            },
+            {
+                "Hợp chất": "Isoliensinine",
+                "PubChem CID": "5274591",
+                "SMILES": "CN1CCC2=CC(=C(C=C2[C@H]1CC3=CC=C(C=C3)OC)OC4=C(C=CC(=C4)C[C@@H]5C6=CC(=C(C=C6CCN5C)OC)O)O)OC",
+            },
+        ]
     )
 
-    compounds_input = []
+    st.markdown("### 2. Cấu trúc các alkaloid")
+    st.caption(
+        "SMILES mặc định được gắn với CID PubChem hiển thị trong bảng. "
+        "Trước khi dùng kết quả trong báo cáo, cần đối chiếu SMILES/cấu hình lập thể "
+        "với SDF, MOL2 hoặc PDBQT thực tế đã dùng ở bước docking."
+    )
+    compounds_df = st.data_editor(
+        default_compounds,
+        key="m4_structures_editor_v2",
+        num_rows="dynamic",
+        use_container_width=True,
+        hide_index=True,
+        column_config={
+            "Hợp chất": st.column_config.TextColumn("Hợp chất", required=True),
+            "PubChem CID": st.column_config.TextColumn(
+                "PubChem CID", help="Để trống nếu là cấu trúc tự nhập."
+            ),
+            "SMILES": st.column_config.TextColumn(
+                "SMILES", required=True, width="large",
+                help="Nhập SMILES isomeric của đúng cấu trúc cần so sánh."
+            ),
+        },
+    )
 
-    for i in range(int(num_comp)):
-        st.markdown(f"**🔹 Hợp chất #{i+1}**")
-        c_name = st.text_input(
-            f"Tên hợp chất #{i+1}:", value=f"Alkaloid_{i+1}", key=f"name_{i}"
+    # Cấu trúc đối chứng lấy từ PubChem: Donepezil CID 3152;
+    # Verubecestat CID 51352361.
+    with st.expander("⚗️ Cấu trúc thuốc đối chứng", expanded=False):
+        donepezil_smiles = st.text_input(
+            "Donepezil – PubChem CID 3152",
+            value="COC1=C(C=C2C(=C1)CC(C2=O)CC3CCN(CC3)CC4=CC=CC=C4)OC",
+            key="m4_donepezil_smiles_v2",
         )
-
-        col1, col2, col3 = st.columns(3)
-        c_mw = col1.number_input(
-            f"Khối lượng (MW) #{i+1}:",
-            value=281.35 + (i * 10.0),
-            format="%.2f",
-            key=f"mw_{i}",
+        verubecestat_smiles = st.text_input(
+            "Verubecestat – PubChem CID 51352361",
+            value="C[C@]1(CS(=O)(=O)N(C(=N1)N)C)C2=C(C=CC(=C2)NC(=O)C3=NC=C(C=C3)F)F",
+            key="m4_verubecestat_smiles_v2",
         )
-        c_logp = col2.number_input(
-            f"Độ phân cực (LogP) #{i+1}:",
-            value=2.50 + (i * 0.5),
-            format="%.2f",
-            key=f"logp_{i}",
-        )
-        c_tpsa = col3.number_input(
-            f"Diện tích bề mặt (TPSA) #{i+1}:",
-            value=20.0 + (i * 5.0),
-            format="%.2f",
-            key=f"tpsa_{i}",
-        )
-
-        col4, col5, col6 = st.columns(3)
-        c_hbd = col4.number_input(
-            f"Số liên kết cho H (HBD) #{i+1}:",
-            value=1.0,
-            format="%.1f",
-            key=f"hbd_{i}",
-        )
-        c_hba = col5.number_input(
-            f"Số liên kết nhận H (HBA) #{i+1}:",
-            value=2.0,
-            format="%.1f",
-            key=f"hba_{i}",
-        )
-        c_ga = col6.number_input(
-            f"ΔG AChE (kcal/mol) #{i+1}:",
-            value=-8.80,
-            format="%.2f",
-            key=f"ga_{i}",
+        st.caption(
+            "Đối chứng được biểu diễn ở dạng phân tử mẹ trung hòa theo bản ghi PubChem. "
+            "Nếu nhóm dùng dạng muối/proton hóa khác trong docking, cần nhập đúng dạng "
+            "cấu trúc nhất quán khi so sánh."
         )
 
-        c_gb = st.number_input(
-            f"ΔG BACE1 (kcal/mol) #{i+1}:",
-            value=-8.10,
-            format="%.2f",
-            key=f"gb_{i}",
-        )
-        st.divider()
+    fp_generator = rdFingerprintGenerator.GetMorganGenerator(
+        radius=2,
+        fpSize=2048,
+        includeChirality=True,
+    )
 
-        compounds_input.append({
-            "Hợp chất": c_name,
-            "MW": float(c_mw),
-            "LogP": float(c_logp),
-            "TPSA": float(c_tpsa),
-            "HBD": float(c_hbd),
-            "HBA": float(c_hba),
-            "ΔG AChE": float(c_ga),
-            "ΔG BACE1": float(c_gb),
-        })
-
-    # Chỉ chạy thuật toán khi người dùng đã có dữ liệu hợp lệ
-    if len(compounds_input) > 0:
+    def _m4_parse_smiles(smiles_value):
+        if not isinstance(smiles_value, str) or not smiles_value.strip():
+            return None
         try:
-            # 3. Thuật toán xử lý và tính Tanimoto Liên tục
-            all_data = []
-            for name, props in REF_DRUGS.items():
-                row = {"Hợp chất": name}
-                row.update(props)
-                all_data.append(row)
-            all_data.extend(compounds_input)
+            return Chem.MolFromSmiles(smiles_value.strip())
+        except Exception:
+            return None
 
-            df_all = pd.DataFrame(all_data)
-            features = [
-                "MW",
-                "LogP",
-                "TPSA",
-                "HBD",
-                "HBA",
-                "ΔG AChE",
-                "ΔG BACE1",
-            ]
+    reference_smiles = {
+        "Donepezil": donepezil_smiles,
+        "Verubecestat": verubecestat_smiles,
+    }
+    reference_mols = {}
+    reference_errors = []
+    for ref_name, ref_smiles in reference_smiles.items():
+        ref_mol = _m4_parse_smiles(ref_smiles)
+        if ref_mol is None:
+            reference_errors.append(ref_name)
+        else:
+            reference_mols[ref_name] = ref_mol
 
-            # Chuẩn hóa Min-Max (0-1)
-            df_norm = df_all.copy()
-            for col in features:
-                min_val = df_norm[col].min()
-                max_val = df_norm[col].max()
-                if max_val > min_val:
-                    df_norm[col] = (df_norm[col] - min_val) / (
-                        max_val - min_val
-                    )
-                else:
-                    df_norm[col] = 1.0
+    sample_records = []
+    invalid_smiles = []
+    empty_smiles = []
+    used_names = set()
+    for row_index, row in compounds_df.iterrows():
+        name_value = row.get("Hợp chất", "")
+        smiles_value = row.get("SMILES", "")
+        name = "" if pd.isna(name_value) else str(name_value).strip()
+        smiles = "" if pd.isna(smiles_value) else str(smiles_value).strip()
+        cid_value = row.get("PubChem CID", "")
+        cid = "" if pd.isna(cid_value) else str(cid_value).strip()
+        if not name:
+            continue
+        if not smiles:
+            empty_smiles.append(name)
+            continue
+        mol = _m4_parse_smiles(smiles)
+        if mol is None:
+            invalid_smiles.append(name)
+            continue
+        display_name = name
+        if display_name in used_names or display_name in reference_mols:
+            display_name = f"{name} (dòng {row_index + 1})"
+        used_names.add(display_name)
+        sample_records.append(
+            {
+                "Hợp chất": display_name,
+                "PubChem CID": cid,
+                "SMILES": Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True),
+                "Mol": mol,
+            }
+        )
 
-            # Hàm tính Tanimoto liên tục
-            def calc_continuous_tanimoto(vec1, vec2):
-                dot_product = np.dot(vec1, vec2)
-                sum_sq1 = np.dot(vec1, vec1)
-                sum_sq2 = np.dot(vec2, vec2)
-                denominator = sum_sq1 + sum_sq2 - dot_product
-                if denominator <= 0.0001:
-                    return 1.0
-                return round(dot_product / denominator, 3)
+    if reference_errors:
+        st.error(
+            "SMILES thuốc đối chứng không hợp lệ: " + ", ".join(reference_errors)
+            + ". Kiểm tra lại chuỗi SMILES trước khi tính."
+        )
+    if empty_smiles:
+        st.warning(
+            "Chưa có SMILES cho: " + ", ".join(empty_smiles)
+            + ". Các dòng này được bỏ qua, không tự tạo dữ liệu thay thế."
+        )
+    if invalid_smiles:
+        st.error(
+            "SMILES không hợp lệ ở: " + ", ".join(invalid_smiles)
+            + ". Hãy kiểm tra cấu trúc, điện tích và ký hiệu lập thể."
+        )
 
-            # 4. Tính toán Ma trận Tương đồng
-            matrix_size = len(df_norm)
-            sim_matrix = np.zeros((matrix_size, matrix_size))
+    if len(reference_mols) == 2 and sample_records:
+        labels = ["Donepezil", "Verubecestat"] + [r["Hợp chất"] for r in sample_records]
+        molecules = [reference_mols["Donepezil"], reference_mols["Verubecestat"]]
+        molecules.extend([r["Mol"] for r in sample_records])
+        fingerprints = [fp_generator.GetFingerprint(mol) for mol in molecules]
 
-            for i in range(matrix_size):
-                vec_i = df_norm.iloc[i][features].values.astype(float)
-                for j in range(matrix_size):
-                    vec_j = df_norm.iloc[j][features].values.astype(float)
-                    sim_matrix[i, j] = calc_continuous_tanimoto(vec_i, vec_j)
-
-            names = df_norm["Hợp chất"].tolist()
-            df_sim_matrix = pd.DataFrame(
-                sim_matrix, index=names, columns=names
-            )
-
-            # Trích xuất kết quả đưa vào bảng
-            results_list = []
-            for i in range(2, matrix_size):
-                results_list.append({
-                    "Hợp chất": names[i],
-                    "Tanimoto vs Donepezil": df_sim_matrix.iloc[i, 0],
-                    "Tanimoto vs Verubecestat": df_sim_matrix.iloc[i, 1],
-                })
-            df_results = pd.DataFrame(results_list)
-
-            # 5. Xuất Trực quan Hóa
-            st.markdown("---")
-            st.subheader("📊 Bảng Kết quả Tương đồng Tanimoto Đa thông số")
-            st.dataframe(df_results, use_container_width=True)
-
-            st.subheader("📈 Biểu đồ Cột: So sánh Tương đồng với Thuốc Chuẩn")
-            df_melted = df_results.melt(
-                id_vars=["Hợp chất"],
-                value_vars=[
-                    "Tanimoto vs Donepezil",
-                    "Tanimoto vs Verubecestat",
-                ],
-                var_name="Đối tượng So sánh",
-                value_name="Độ Tương Đồng",
-            )
-
-            fig_bar = px.bar(
-                df_melted,
-                x="Hợp chất",
-                y="Độ Tương Đồng",
-                color="Đối tượng So sánh",
-                barmode="group",
-                title="Mức độ tương đồng so với Thuốc chuẩn",
-                color_discrete_sequence=["#1f77b4", "#ff7f0e"],
-            )
-            fig_bar.update_layout(yaxis=dict(range=[0, 1.1]))
-            st.plotly_chart(fig_bar, use_container_width=True)
-
-            st.subheader(
-                "🧩 Ma trận Tương đồng Toàn diện (Similarity Matrix)"
-            )
-            fig_matrix = px.imshow(
-                df_sim_matrix,
-                labels=dict(
-                    x="Hợp chất",
-                    y="Hợp chất",
-                    color="Chỉ số độ tương đồng",  
-                ),
-                x=names,
-                y=names,
-                color_continuous_scale="Blues",
-                text_auto=True,
-                aspect="auto",
-            )
-            fig_matrix.update_xaxes(side="top")
-            st.plotly_chart(fig_matrix, use_container_width=True)
-
-            st.subheader("🎯 Biểu đồ Tương quan Đặc tính - Hoạt tính (SAR)")
-            plot_sar_data = []
-            for i in range(matrix_size):
-                c_type = (
-                    "Thuốc Chuẩn AChE"
-                    if i == 0
-                    else (
-                        "Thuốc Chuẩn BACE1"
-                        if i == 1
-                        else "Hợp chất thử nghiệm"
-                    )
+        # Tanimoto chuẩn trên bit fingerprints: c / (a + b - c).
+        matrix_size = len(fingerprints)
+        sim_matrix = [[0.0 for _ in range(matrix_size)] for _ in range(matrix_size)]
+        for i in range(matrix_size):
+            for j in range(i, matrix_size):
+                sim_value = float(
+                    DataStructs.TanimotoSimilarity(fingerprints[i], fingerprints[j])
                 )
-                plot_sar_data.append({
-                    "Hợp chất": names[i],
-                    "Tanimoto vs Donepezil": df_sim_matrix.iloc[i, 0],
-                    "ΔG AChE (kcal/mol)": float(
-                        df_all.iloc[i]["ΔG AChE"]
-                    ),
-                    "Loại": c_type,
-                })
-            df_sar = pd.DataFrame(plot_sar_data)
+                sim_matrix[i][j] = sim_value
+                sim_matrix[j][i] = sim_value
 
-            fig_sar = px.scatter(
-                df_sar,
-                x="Tanimoto vs Donepezil",
-                y="ΔG AChE (kcal/mol)",
-                color="Loại",
-                text="Hợp chất",
-                size_max=15,
-                title=(
-                    "Phân tích SAR: Tương đồng vs Donepezil và Năng lượng"
-                    " Liên kết"
-                ),
+        df_similarity = pd.DataFrame(sim_matrix, index=labels, columns=labels)
+        comparison_rows = []
+        for i, record in enumerate(sample_records, start=2):
+            comparison_rows.append(
+                {
+                    "Hợp chất": record["Hợp chất"],
+                    "Tanimoto / Donepezil": sim_matrix[i][0],
+                    "Tanimoto / Verubecestat": sim_matrix[i][1],
+                }
             )
-            fig_sar.update_traces(
-                textposition="top center",
-                marker=dict(size=12, line=dict(width=1, color="black")),
-            )
-            fig_sar.update_yaxes(autorange="reversed")
-            st.plotly_chart(fig_sar, use_container_width=True)
+        df_comparison = pd.DataFrame(comparison_rows)
 
-            st.success("✅ Module 4 đã chạy thành công!")
-        except Exception as e:
-            st.error(
-                f"❌ Có lỗi toán học xảy ra trong quá trình tính toán: {e}."
-                " Vui lòng kiểm tra lại các thông số nhập vào."
+        st.markdown("---")
+        st.subheader("📊 3. Kết quả tương đồng cấu trúc với thuốc đối chứng")
+        st.dataframe(
+            df_comparison.style.format(
+                {
+                    "Tanimoto / Donepezil": "{:.3f}",
+                    "Tanimoto / Verubecestat": "{:.3f}",
+                }
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        df_long = df_comparison.melt(
+            id_vars="Hợp chất",
+            value_vars=["Tanimoto / Donepezil", "Tanimoto / Verubecestat"],
+            var_name="Thuốc đối chứng",
+            value_name="Tanimoto",
+        )
+        fig_bar = px.bar(
+            df_long,
+            x="Hợp chất",
+            y="Tanimoto",
+            color="Thuốc đối chứng",
+            barmode="group",
+            range_y=[0, 1],
+            text_auto=".3f",
+            title="Độ tương đồng cấu trúc theo Morgan fingerprint",
+        )
+        fig_bar.update_layout(yaxis_title="Hệ số Tanimoto (0–1)")
+        st.plotly_chart(fig_bar, use_container_width=True)
+
+        st.subheader("🧩 4. Ma trận tương đồng cấu trúc")
+        fig_matrix = px.imshow(
+            df_similarity,
+            labels={"x": "Hợp chất", "y": "Hợp chất", "color": "Tanimoto"},
+            color_continuous_scale="Blues",
+            zmin=0,
+            zmax=1,
+            text_auto=".2f",
+            aspect="auto",
+        )
+        fig_matrix.update_xaxes(side="top", tickangle=-35)
+        st.plotly_chart(fig_matrix, use_container_width=True)
+
+        st.subheader("🧪 5. Descriptor hóa lý tính từ SMILES")
+        descriptor_rows = []
+        for record in sample_records:
+            mol = record["Mol"]
+            descriptor_rows.append(
+                {
+                    "Hợp chất": record["Hợp chất"],
+                    "PubChem CID": record["PubChem CID"],
+                    "Công thức phân tử": rdMolDescriptors.CalcMolFormula(mol),
+                    "MW (g/mol)": Descriptors.MolWt(mol),
+                    "cLogP": Crippen.MolLogP(mol),
+                    "TPSA (Å²)": rdMolDescriptors.CalcTPSA(mol),
+                    "HBD": Lipinski.NumHDonors(mol),
+                    "HBA": Lipinski.NumHAcceptors(mol),
+                }
             )
+        df_descriptors = pd.DataFrame(descriptor_rows)
+        st.dataframe(
+            df_descriptors.style.format(
+                {"MW (g/mol)": "{:.2f}", "cLogP": "{:.2f}", "TPSA (Å²)": "{:.2f}"}
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
+
+        st.success(
+            f"Đã tính fingerprint và Tanimoto cho {len(sample_records)} hợp chất hợp lệ."
+        )
+        st.caption(
+            "Tanimoto = 1: hai fingerprint giống hệt nhau; Tanimoto = 0: không có bit "
+            "chung. Giá trị phụ thuộc loại fingerprint, radius, kích thước bit, cách "
+            "chuẩn hóa cấu trúc và thông tin lập thể. Không có ngưỡng duy nhất để suy ra "
+            "hai hợp chất có cùng hoạt tính sinh học."
+        )
+    else:
+        st.info(
+            "Cần SMILES hợp lệ cho ít nhất một hợp chất và cả hai thuốc đối chứng để "
+            "tạo ma trận tương đồng."
+        )
+
+    # Điểm docking được đọc riêng từ database hiện có của nền tảng, nếu có.
+    # Tuyệt đối không đưa ΔG vào fingerprint hoặc hệ số Tanimoto.
+    st.markdown("---")
+    st.subheader("⚓ 6. Kết quả docking – trình bày riêng")
+    docking_rows = []
+    if isinstance(df, pd.DataFrame) and {"Name", "dG_AChE", "dG_BACE1"}.issubset(df.columns):
+        valid_names = {r["Hợp chất"] for r in sample_records}
+        for _, db_row in df.iterrows():
+            compound_name = str(db_row.get("Name", "")).strip()
+            if compound_name not in valid_names:
+                continue
+            for target_name, col_name in [("AChE", "dG_AChE"), ("BACE1", "dG_BACE1")]:
+                value = pd.to_numeric(db_row.get(col_name), errors="coerce")
+                if pd.notna(value):
+                    docking_rows.append(
+                        {
+                            "Hợp chất": compound_name,
+                            "Đích enzyme": target_name,
+                            "ΔG (kcal/mol)": float(value),
+                        }
+                    )
+    if docking_rows:
+        df_docking = pd.DataFrame(docking_rows)
+        st.dataframe(df_docking, use_container_width=True, hide_index=True)
+        fig_docking = px.bar(
+            df_docking,
+            x="Hợp chất",
+            y="ΔG (kcal/mol)",
+            color="Đích enzyme",
+            barmode="group",
+            title="Điểm docking lưu trong cơ sở dữ liệu của nền tảng",
+        )
+        fig_docking.update_layout(yaxis_title="Năng lượng liên kết dự đoán (kcal/mol)")
+        st.plotly_chart(fig_docking, use_container_width=True)
+        st.caption(
+            "Điểm docking là kết quả chấm điểm tính toán, không phải IC₅₀/Ki và không "
+            "chứng minh hoạt tính ức chế thực nghiệm. Chỉ so sánh trực tiếp khi cùng "
+            "protein, cấu hình chuẩn bị và thông số docking."
+        )
+    else:
+        st.info(
+            "Database hiện tại chưa có đủ cột Name, dG_AChE và dG_BACE1 hoặc chưa "
+            "khớp tên các hợp chất. Vì vậy Module 4 không tự tạo điểm docking giả."
+        )
+
+    st.info(
+        "**Phân biệt chỉ số:** Tanimoto = tương đồng cấu trúc; MW/cLogP/TPSA/HBD/HBA "
+        "= descriptor tính từ SMILES; ΔG = điểm docking lấy riêng từ database. "
+        "Ba nhóm chỉ số không được gộp thành một điểm duy nhất."
+    )
+
+# --- MODULE 5: TỐI ƯU HỆ DUNG MÔI THEO KHÔNG GIAN HANSEN ---
 elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
     import numpy as np
     import pandas as pd
     import plotly.express as px
     import plotly.graph_objects as go
     import streamlit as st
-    
-    try:
-        st.title("🧪 Module 5: Tối ưu hóa Dung môi Đa Chất (Hansen Space)")
+    from scipy.optimize import minimize as scipy_minimize
 
-        # --- HƯỚNG DẪN MODULE 5 (ĐỒNG BỘ THEO MODULE 1 & MODULE 4) ---
+    try:
+        st.title("🧪 Module 5: Đánh giá tương thích dung môi theo Hansen (HSP)")
+
         with st.sidebar:
             st.markdown("---")
             st.markdown("### 📖 Hướng dẫn Module 5")
-            st.info("""
-            **Mục tiêu:** Dự đoán độ hòa tan và tối ưu hóa hệ phối trộn đa dung môi cho bất kỳ hợp chất mục tiêu nào dựa trên mô hình Không gian Hansen (HSP - $\delta_D, \delta_P, \delta_H$).
+            st.info(
+                "**Các bước thực hiện:**\n"
+                "1. Nhập δD, δP, δH của chất mục tiêu từ tài liệu hoặc phép xác định/tính toán có nguồn.\n"
+                "2. Chọn các dung môi và nhập/tinh chỉnh tỷ lệ thể tích.\n"
+                "3. Tối ưu tỷ lệ bằng SLSQP hoặc nhập tỷ lệ thủ công.\n"
+                "4. Xem khoảng cách Hansen Ra; chỉ tính RED khi có R0 đáng tin cậy.\n\n"
+                "**Giới hạn:** HSP là công cụ sàng lọc tương thích dung môi; không trực tiếp dự đoán "
+                "hiệu suất chiết, hàm lượng thu hồi hay độ tan thực nghiệm."
+            )
 
-            **Các bước thực hiện:**
-            1. **Khai báo chất mục tiêu:** Chọn hợp chất từ danh sách chuẩn hoặc nhập trực tiếp bộ thông số HSP ($\delta_D, \delta_P, \delta_H$) và bán kính hòa tan $R_0$.
-            2. **Chọn & Phối trộn dung môi:** Lựa chọn các dung môi thành phần và kích hoạt AI/Monte Carlo để tìm tỷ lệ phối trộn tối ưu (hoặc tùy chỉnh bằng thanh trượt).
-            3. **Đánh giá RED & Không gian 3D:** Quan sát các chỉ số hiệu quả ($R_a$, RED, Score %), Biểu đồ Radar Cấu hình Hansen và Không gian Hansen 3D để xác định mức độ hòa tan tối ưu.
-            """)
+        st.markdown(
+            "Module này ước lượng vị trí của hệ dung môi trong **không gian Hansen** và "
+            "tìm tỷ lệ phối trộn có khoảng cách Ra nhỏ so với thông số HSP của chất mục tiêu. "
+            "Kết quả là dự đoán lý thuyết, cần kiểm chứng bằng thử nghiệm độ tan/chiết tách."
+        )
 
-        st.markdown("""
-        Hệ thống phân tích và dự đoán độ hòa tan dựa trên **Khoảng cách Hansen (Hansen Solubility Parameters - HSP)**. 
-        Module này cho phép tối ưu hóa hệ dung môi cho **bất kỳ hợp chất mục tiêu nào** thông qua việc phối trộn đa dung môi để đạt được khoảng cách hòa tan ($R_a$) ngắn nhất.
-        """)
+        with st.expander("📖 Cơ sở toán học và giả định", expanded=False):
+            st.markdown("**1. Khoảng cách Hansen**")
+            st.latex(
+                r"R_a=\sqrt{4(\delta_{D,mix}-\delta_{D,t})^2+"
+                r"(\delta_{P,mix}-\delta_{P,t})^2+"
+                r"(\delta_{H,mix}-\delta_{H,t})^2}"
+            )
+            st.markdown("**2. Chỉ số RED – chỉ tính khi có bán kính tương tác thực nghiệm R₀**")
+            st.latex(r"RED=\frac{R_a}{R_0}")
+            st.markdown(
+                "RED < 1 cho biết điểm HSP của hỗn hợp nằm trong cầu Hansen được xác định "
+                "bởi R₀; đây là dấu hiệu tương thích theo mô hình, không có nghĩa chắc chắn "
+                "hòa tan hoàn toàn. RED > 1 cho biết điểm nằm ngoài cầu. Nếu chưa có R₀ "
+                "được xác định từ dữ liệu thực nghiệm/tài liệu phù hợp, không diễn giải RED."
+            )
+            st.markdown("**3. Quy tắc trộn gần đúng**")
+            st.latex(
+                r"\delta_{j,mix}\approx\sum_i\phi_i\delta_{j,i},"
+                r"\quad j\in\{D,P,H\},\quad\sum_i\phi_i=1"
+            )
+            st.markdown(
+                "φᵢ là phần thể tích của dung môi i. Quy tắc trung bình tuyến tính là giả định "
+                "hỗn hợp gần lý tưởng; chưa mô tả đầy đủ tương tác không lý tưởng, co thể tích, "
+                "nhiệt độ hay hiệu ứng ưu tiên solvat hóa."
+            )
 
-        with st.expander("📖 Cơ sở Toán học & Công thức (Hansen Theory)", expanded=False):
-            st.markdown("**1. Khoảng cách Hansen ($R_a$)**")
-            st.markdown("Khoảng cách trong không gian 3D giữa dung môi (hoặc hỗn hợp) và chất mục tiêu. $R_a$ càng nhỏ, độ hòa tan càng cao.")
-            st.latex(r"R_a = \sqrt{4(\delta_{d2} - \delta_{d1})^2 + (\delta_{p2} - \delta_{p1})^2 + (\delta_{h2} - \delta_{h1})^2}")
-            
-            st.markdown("**2. Chỉ số khác biệt năng lượng (RED - Relative Energy Difference)**")
-            st.markdown("$R_0$ là bán kính tương tác của chất mục tiêu. Nếu $RED < 1$: Hòa tan hoàn toàn; $RED = 1$: Hòa tan một phần; $RED > 1$: Không hòa tan.")
-            st.latex(r"RED = \frac{R_a}{R_0}")
-            
-            st.markdown("**3. Hàm tương thích Gaussian (Compatibility Score)**")
-            st.latex(r"Score (\%) = 100 \times e^{-\frac{R_a^2}{2(R_0/2)^2}}")
+        # HSP dung môi mặc định (MPa^0.5) theo Table S5, Alammar et al.,
+        # Electronic Supplementary Information, Green Chemistry (2021), d1gc03410c1.pdf.
+        # Các giá trị là tham số tham khảo; có thể khác theo nguồn và điều kiện nhiệt độ.
+        solvent_defaults = pd.DataFrame(
+            [
+                {"Dung môi": "Nước (Water)", "δD": 15.5, "δP": 16.0, "δH": 42.3},
+                {"Dung môi": "Ethanol", "δD": 15.8, "δP": 8.8, "δH": 19.4},
+                {"Dung môi": "Methanol", "δD": 15.1, "δP": 12.3, "δH": 22.3},
+                {"Dung môi": "Acetone", "δD": 15.5, "δP": 10.4, "δH": 7.0},
+                {"Dung môi": "Ethyl Acetate", "δD": 15.8, "δP": 5.3, "δH": 7.2},
+                {"Dung môi": "Chloroform", "δD": 17.8, "δP": 3.1, "δH": 5.7},
+                {"Dung môi": "Dichloromethane", "δD": 17.0, "δP": 7.3, "δH": 7.1},
+                {"Dung môi": "Hexane", "δD": 14.9, "δP": 0.0, "δH": 0.0},
+                {"Dung môi": "Isopropanol", "δD": 15.8, "δP": 6.1, "δH": 16.4},
+            ]
+        )
 
-        # --- 1. CƠ SỞ DỮ LIỆU DUNG MÔI & CHẤT CHUẨN ---
-        solvents = {
-            "Nước (Water)": [15.5, 16.0, 42.3],
-            "Ethanol": [15.8, 8.8, 19.4],
-            "Methanol": [14.7, 12.3, 22.3],
-            "Acetone": [15.5, 10.4, 7.0],
-            "Ethyl Acetate": [15.8, 5.3, 7.2],
-            "Chloroform": [17.8, 3.1, 5.7],
-            "Dichloromethane": [17.0, 7.3, 7.1],
-            "Hexane": [14.9, 0.0, 0.0],
-            "Isopropanol": [15.8, 6.1, 16.4]
-        }
+        st.subheader("1. Dữ liệu HSP của dung môi")
+        st.caption(
+            "Đơn vị: MPa½. Có thể chỉnh sửa hoặc thêm dung môi. Hãy kiểm tra nguồn và "
+            "điều kiện đo trước khi sử dụng dữ liệu trong báo cáo. Tham khảo: Alammar et al., "
+            "Green Chemistry (2021), Supporting Information, Table S5."
+        )
+        solvent_df = st.data_editor(
+            solvent_defaults,
+            key="m5_solvent_hsp_editor_v2",
+            num_rows="dynamic",
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Dung môi": st.column_config.TextColumn("Dung môi", required=True),
+                "δD": st.column_config.NumberColumn("δD (MPa½)", min_value=0.0, format="%.2f"),
+                "δP": st.column_config.NumberColumn("δP (MPa½)", min_value=0.0, format="%.2f"),
+                "δH": st.column_config.NumberColumn("δH (MPa½)", min_value=0.0, format="%.2f"),
+            },
+        )
 
-        # --- 2. GIAO DIỆN NHẬP THÔNG SỐ CHẤT MỤC TIÊU ---
-        st.subheader("🎯 1. Khai báo Chất mục tiêu (Target Compound)")
-        target_mode = st.radio("Lựa chọn phương thức nhập:", ["Chọn từ danh sách chuẩn", "Nhập thông số tùy chỉnh (Custom)"], horizontal=True)
-        
-        if target_mode == "Chọn từ danh sách chuẩn":
-            target_presets = {
-                "Nuciferine (Alkaloid)": {"dD": 18.5, "dP": 6.2, "dH": 5.1, "R0": 8.0},
-                "Roemerine (Alkaloid)": {"dD": 18.2, "dP": 5.8, "dH": 4.8, "R0": 8.0},
-                "Curcumin (Polyphenol)": {"dD": 17.4, "dP": 8.1, "dH": 9.2, "R0": 10.0},
-                "Quercetin (Flavonoid)": {"dD": 19.2, "dP": 10.3, "dH": 15.1, "R0": 12.0}
-            }
-            t_choice = st.selectbox("Chọn hợp chất:", list(target_presets.keys()))
-            t_hsp = [target_presets[t_choice]["dD"], target_presets[t_choice]["dP"], target_presets[t_choice]["dH"]]
-            t_R0 = target_presets[t_choice]["R0"]
-            t_name = t_choice
-            st.info(f"Thông số HSP của **{t_name}**: $\delta_D$={t_hsp[0]}, $\delta_P$={t_hsp[1]}, $\delta_H$={t_hsp[2]} | Bán kính $R_0$={t_R0}")
-        else:
-            t_name = st.text_input("Tên hợp chất tùy chỉnh:", "Chất X")
-            col_t1, col_t2, col_t3, col_t4 = st.columns(4)
-            t_dD = col_t1.number_input("Dispersion ($\delta_D$)", value=18.0, step=0.1)
-            t_dP = col_t2.number_input("Polar ($\delta_P$)", value=6.0, step=0.1)
-            t_dH = col_t3.number_input("H-Bond ($\delta_H$)", value=5.0, step=0.1)
-            t_R0 = col_t4.number_input("Bán kính hòa tan ($R_0$)", value=8.0, step=0.1)
-            t_hsp = [t_dD, t_dP, t_dH]
-
-        # --- 3. XÂY DỰNG HỖN HỢP DUNG MÔI & THUẬT TOÁN TỐI ƯU ---
         st.markdown("---")
-        st.subheader("🎛️ 2. Xây dựng và Tối ưu Hỗn hợp Dung môi")
-        sel_sols = st.multiselect("Chọn các dung môi thành phần để phối trộn:", list(solvents.keys()), default=["Ethanol", "Nước (Water)"])
-        
-        if not sel_sols:
-            st.warning("Vui lòng chọn ít nhất 1 dung môi để tiếp tục.")
+        st.subheader("2. Khai báo thông số HSP của chất mục tiêu")
+        if "selected_compound" in st.session_state:
+            default_target_name = str(st.session_state.selected_compound)
         else:
-            weights = {}
-            sol_matrix = np.array([solvents[s] for s in sel_sols])
-            target_vec = np.array(t_hsp)
-            
-            st.markdown("**Chế độ phối trộn:**")
-            opt_mode = st.checkbox("🤖 Bật AI/Thuật toán Tự động tìm tỷ lệ tối ưu nhất", value=False)
-            
-            if opt_mode:
-                st.info("🔄 Hệ thống đang chạy mô phỏng Monte Carlo (10,000 vòng lặp) để dò quét không gian tỷ lệ nhằm tìm ra hệ dung môi có khoảng cách $R_a$ nhỏ nhất...")
-                np.random.seed(42)
-                n_iters = 10000
-                n_dim = len(sel_sols)
-                random_weights = np.random.dirichlet(np.ones(n_dim), size=n_iters)
-                
-                mixes = np.dot(random_weights, sol_matrix)
-                diff = mixes - target_vec
-                ra_squared = 4*(diff[:, 0]**2) + (diff[:, 1]**2) + (diff[:, 2]**2)
-                ra_arrays = np.sqrt(ra_squared)
-                
-                best_idx = np.argmin(ra_arrays)
-                best_w = random_weights[best_idx]
-                
-                st.success("✅ Đã tìm thấy tỷ lệ tối ưu toán học!")
-                for i, s in enumerate(sel_sols):
-                    weights[s] = best_w[i]
-                    # Sử dụng st.metric thay vì st.slider để tránh lỗi Crash Duplicate ID
-                    st.metric(label=f"Tỷ lệ {s} đề xuất:", value=f"{best_w[i]*100:.1f} %")
-            else:
-                # Cấp key độc lập cho các thanh trượt thủ công
-                for s in sel_sols:
-                    weights[s] = st.slider(f"Tỷ lệ {s} (%)", 0, 100, int(100/len(sel_sols)), key=f"manual_{s}")
-                
-                total_w = sum(weights.values())
-                if total_w == 0:
-                    st.error("Tổng tỷ lệ phải lớn hơn 0%")
+            default_target_name = "Chất mục tiêu"
+        target_name = st.text_input(
+            "Tên hợp chất mục tiêu:", value=default_target_name, key="m5_target_name_v2"
+        )
+        target_cols = st.columns(3)
+        target_dD = target_cols[0].number_input(
+            "δD của chất mục tiêu (MPa½)", min_value=0.0, value=0.0, step=0.1,
+            key="m5_target_dD_v2", help="Nhập từ tài liệu hoặc phương pháp dự đoán có ghi nguồn."
+        )
+        target_dP = target_cols[1].number_input(
+            "δP của chất mục tiêu (MPa½)", min_value=0.0, value=0.0, step=0.1,
+            key="m5_target_dP_v2"
+        )
+        target_dH = target_cols[2].number_input(
+            "δH của chất mục tiêu (MPa½)", min_value=0.0, value=0.0, step=0.1,
+            key="m5_target_dH_v2"
+        )
+        target_source = st.text_input(
+            "Nguồn thông số HSP của chất mục tiêu (DOI/tài liệu/phương pháp tính):",
+            value="", key="m5_target_source_v2"
+        )
+        r0_text = st.text_input(
+            "R₀ (MPa½) – để trống nếu chưa có bán kính Hansen thực nghiệm:",
+            value="", key="m5_target_r0_v2"
+        )
+
+        target_vec = np.array([target_dD, target_dP, target_dH], dtype=float)
+        target_valid = bool(target_name.strip()) and target_dD > 0 and np.all(np.isfinite(target_vec))
+        r0_value = None
+        r0_error = None
+        if r0_text.strip():
+            try:
+                r0_value = float(r0_text.strip().replace(",", "."))
+                if not np.isfinite(r0_value) or r0_value <= 0:
+                    r0_error = "R₀ phải là số hữu hạn lớn hơn 0."
+                    r0_value = None
+            except ValueError:
+                r0_error = "R₀ phải được nhập bằng số."
+                r0_value = None
+        if not target_valid:
+            st.warning(
+                "Chưa có bộ HSP hợp lệ cho chất mục tiêu. Nhập δD > 0 và các thông số "
+                "δP, δH theo nguồn đáng tin cậy; hệ thống không tự gán giá trị mặc định."
+            )
+        if not target_source.strip():
+            st.warning(
+                "Hãy bổ sung nguồn hoặc phương pháp xác định HSP của chất mục tiêu trước "
+                "khi dùng kết quả trong báo cáo khoa học."
+            )
+        if r0_error:
+            st.error(r0_error)
+        elif r0_value is None:
+            st.info(
+                "Chưa có R₀: hệ thống vẫn tính Ra để so sánh khoảng cách, nhưng không tính "
+                "RED và không kết luận điểm nằm trong/ngoài cầu hòa tan Hansen."
+            )
+
+        # Làm sạch và xác thực bảng dung môi.
+        solvent_df = solvent_df.copy()
+        for col in ["δD", "δP", "δH"]:
+            solvent_df[col] = pd.to_numeric(solvent_df[col], errors="coerce")
+        solvent_df["Dung môi"] = solvent_df["Dung môi"].fillna("").astype(str).str.strip()
+        solvent_df = solvent_df[
+            (solvent_df["Dung môi"] != "")
+            & solvent_df[["δD", "δP", "δH"]].notna().all(axis=1)
+            & (solvent_df[["δD", "δP", "δH"]] >= 0).all(axis=1)
+        ].drop_duplicates(subset=["Dung môi"], keep="last")
+
+        st.markdown("---")
+        st.subheader("3. Phối trộn và tối ưu tỷ lệ dung môi")
+        available_solvents = solvent_df["Dung môi"].tolist()
+        default_selection = [s for s in ["Ethanol", "Nước (Water)"] if s in available_solvents]
+        selected_solvents = st.multiselect(
+            "Chọn các dung môi thành phần:",
+            options=available_solvents,
+            default=default_selection,
+            key="m5_selected_solvents_v2",
+        )
+
+        if not selected_solvents:
+            st.warning("Chọn ít nhất một dung môi để tiếp tục.")
+        elif solvent_df.empty:
+            st.error("Bảng dung môi không có dòng dữ liệu HSP hợp lệ. Kiểm tra lại các giá trị δD, δP, δH.")
+        elif target_valid:
+            selected_df = solvent_df.set_index("Dung môi").loc[selected_solvents].reset_index()
+            solvent_matrix = selected_df[["δD", "δP", "δH"]].to_numpy(dtype=float)
+            mode = st.radio(
+                "Phương thức xác định tỷ lệ:",
+                ["Tối ưu số học (SLSQP)", "Nhập tỷ lệ thể tích thủ công"],
+                horizontal=True,
+                key="m5_mix_mode_v2",
+            )
+
+            if mode == "Tối ưu số học (SLSQP)":
+                st.caption(
+                    "SLSQP tìm tỷ lệ thể tích không âm, tổng bằng 100%, nhằm giảm Ra. "
+                    "Đây là tối ưu số học trên mô hình HSP tuyến tính, không phải AI và "
+                    "không phải bằng chứng thực nghiệm."
+                )
+                n_solvents = len(selected_solvents)
+                starts = [np.full(n_solvents, 1.0 / n_solvents)]
+                if n_solvents > 1:
+                    starts.extend(np.eye(n_solvents))
+                constraints = [{"type": "eq", "fun": lambda w: float(np.sum(w) - 1.0)}]
+                bounds = [(0.0, 1.0)] * n_solvents
+
+                def _m5_objective(weights):
+                    mix = np.dot(weights, solvent_matrix)
+                    diff = mix - target_vec
+                    return float(4.0 * diff[0] ** 2 + diff[1] ** 2 + diff[2] ** 2)
+
+                if n_solvents == 1:
+                    weights_array = np.array([1.0])
+                    optimization_ok = True
+                    optimization_message = "Chỉ có một dung môi được chọn."
                 else:
-                    weights = {k: v/total_w for k, v in weights.items()}
+                    solutions = []
+                    optimization_messages = []
+                    for initial in starts:
+                        result = scipy_minimize(
+                            _m5_objective,
+                            x0=initial,
+                            method="SLSQP",
+                            bounds=bounds,
+                            constraints=constraints,
+                            options={"maxiter": 1000, "ftol": 1e-12, "disp": False},
+                        )
+                        optimization_messages.append(str(result.message))
+                        if result.success and np.all(np.isfinite(result.x)):
+                            candidate = np.clip(result.x, 0.0, 1.0)
+                            if candidate.sum() > 0:
+                                candidate = candidate / candidate.sum()
+                                solutions.append((
+                                    _m5_objective(candidate), candidate
+                                ))
+                    if solutions:
+                        solutions.sort(key=lambda item: item[0])
+                        weights_array = solutions[0][1]
+                        optimization_ok = True
+                        optimization_message = (
+                            "Đã tìm được nghiệm SLSQP khả thi có Ra nhỏ nhất trong các lần khởi tạo."
+                        )
+                    else:
+                        weights_array = None
+                        optimization_ok = False
+                        optimization_message = "; ".join(optimization_messages[-2:])
 
-            if ('total_w' not in locals() or total_w > 0):
-                # TÍNH TOÁN KẾT QUẢ CUỐI CÙNG
-                mix_hsp = np.zeros(3)
-                for s, w in weights.items():
-                    mix_hsp += np.array(solvents[s]) * w
-                    
-                dist = np.sqrt(4*(mix_hsp[0]-t_hsp[0])**2 + (mix_hsp[1]-t_hsp[1])**2 + (mix_hsp[2]-t_hsp[2])**2)
-                red_score = dist / t_R0 if t_R0 > 0 else 999
-                compat_score = 100 * np.exp(- (dist**2) / (2 * (t_R0/2)**2))
-
-                # --- 4. HIỂN THỊ KẾT QUẢ & PHÂN TÍCH HIỆU QUẢ ---
-                st.markdown("---")
-                st.subheader(f"📊 3. Báo cáo Hiệu quả Chiết tách: {t_name}")
-                
-                m1, m2, m3 = st.columns(3)
-                m1.metric(label="Khoảng cách Hansen ($R_a$)", value=f"{dist:.2f}", help="Càng gần 0 càng tốt.")
-                m2.metric(label="Chỉ số RED ($R_a/R_0$)", value=f"{red_score:.2f}", help="< 1 là hòa tan tốt, > 1 là khó hòa tan.")
-                m3.metric(label="Mức độ Tương thích", value=f"{compat_score:.1f}%", help="Dựa trên hàm phân bố Gaussian.")
-
-                if red_score < 0.8:
-                    st.success(f"🌟 **Đánh giá Chuyên môn:** Hỗn hợp dung môi này **cực kỳ xuất sắc** để hòa tan/chiết tách {t_name}. Lực phân tán và độ phân cực hoàn toàn khớp với cấu trúc đích.")
-                elif red_score <= 1.0:
-                    st.warning(f"👍 **Đánh giá Chuyên môn:** Hỗn hợp này hòa tan ở mức **khá/chấp nhận được** (Nằm ngay trên ranh giới vỏ cầu Hansen). Có thể cần gia nhiệt để tăng hiệu suất.")
+                if optimization_ok:
+                    st.success(optimization_message)
                 else:
-                    st.error(f"⚠️ **Đánh giá Chuyên môn:** Hỗn hợp này **không phù hợp** (RED > 1). Hệ dung môi nằm ngoài vùng hòa tan của {t_name}. Hãy điều chỉnh lại tỷ lệ hoặc thêm dung môi khác.")
-
-                # --- 5. TRỰC QUAN HÓA ---
-                st.subheader("🌌 4. Sơ đồ Trực quan hóa Không gian Dung môi")
-                c_chart1, c_chart2 = st.columns([1, 1.2])
-
-                with c_chart1:
-                    st.markdown("**Biểu đồ Cấu hình (Hansen Radar Profile)**")
-                    radar_df = pd.DataFrame({
-                        'Chỉ số': ['Dispersion (dD)', 'Polar (dP)', 'H-Bond (dH)'],
-                        'Mục tiêu': t_hsp,
-                        'Hỗn hợp Dung môi': mix_hsp
-                    })
-                    df_melted = radar_df.melt(id_vars='Chỉ số', var_name='Loại', value_name='Giá trị')
-                    
-                    fig_radar = px.line_polar(df_melted, r='Giá trị', theta='Chỉ số', color='Loại', 
-                                              line_close=True, markers=True, template="plotly_white",
-                                              color_discrete_sequence=["#d62728", "#1f77b4"])
-                    fig_radar.update_traces(fill='toself', opacity=0.7)
-                    fig_radar.update_layout(
-                        legend=dict(
-                            orientation="h",
-                            y=-0.25,
-                            x=0.5,
-                            xanchor="center",
-                            yanchor="top"
-                        ),
-                        margin=dict(l=30, r=30, b=60, t=30)
+                    st.error(
+                        "Thuật toán SLSQP chưa tìm được nghiệm khả thi. "
+                        "Hãy đổi tập dung môi hoặc nhập tỷ lệ thủ công. Chi tiết: "
+                        + optimization_message
                     )
-                    st.plotly_chart(fig_radar, use_container_width=True)
-
-                with c_chart2:
-                    st.markdown("**Không gian Hansen 3D (Hansen Space)**")
-                    fig_3d = go.Figure()
-                    
-                    fig_3d.add_trace(go.Scatter3d(
-                        x=[t_hsp[0]], y=[t_hsp[1]], z=[t_hsp[2]],
-                        mode='markers+text',
-                        marker=dict(size=10, color='red', symbol='diamond'),
-                        name='Chất Mục tiêu',
-                        text=[t_name], textposition="top center"
-                    ))
-
-                    for s in sel_sols:
-                        fig_3d.add_trace(go.Scatter3d(
-                            x=[solvents[s][0]], y=[solvents[s][1]], z=[solvents[s][2]],
-                            mode='markers+text',
-                            marker=dict(size=5, color='gray'),
-                            name=f'Thành phần: {s}',
-                            text=[s], textposition="bottom center"
-                        ))
-
-                    fig_3d.add_trace(go.Scatter3d(
-                        x=[mix_hsp[0]], y=[mix_hsp[1]], z=[mix_hsp[2]],
-                        mode='markers',
-                        marker=dict(size=12, color='blue', line=dict(width=2, color='black')),
-                        name='Hỗn hợp Tối ưu'
-                    ))
-
-                    fig_3d.add_trace(go.Scatter3d(
-                        x=[t_hsp[0], mix_hsp[0]], y=[t_hsp[1], mix_hsp[1]], z=[t_hsp[2], mix_hsp[2]],
-                        mode='lines',
-                        line=dict(color='purple', width=4, dash='dash'),
-                        name=f'Khoảng cách Ra ({dist:.1f})'
-                    ))
-
-                    fig_3d.update_layout(
-                        scene=dict(
-                            xaxis_title='Phân tán - dD',
-                            yaxis_title='Phân cực - dP',
-                            zaxis_title='LK Hydro - dH',
-                        ),
-                        margin=dict(l=10, r=10, b=80, t=10),
-                        legend=dict(
-                            orientation="h",
-                            y=-0.15,
-                            x=0.5,
-                            xanchor="center",
-                            yanchor="top"
+            else:
+                st.caption(
+                    "Nhập phần trăm thể tích. Nếu tổng khác 100%, hệ thống chuẩn hóa "
+                    "các giá trị đã nhập về tổng 100% và hiển thị tỷ lệ sau chuẩn hóa."
+                )
+                raw_percentages = []
+                n_solvents = len(selected_solvents)
+                default_pct = int(100 / n_solvents)
+                for index, solvent_name in enumerate(selected_solvents):
+                    raw_percentages.append(
+                        st.slider(
+                            f"Tỷ lệ thể tích {solvent_name} (%)",
+                            min_value=0,
+                            max_value=100,
+                            value=default_pct if index < n_solvents - 1 else 100 - default_pct * (n_solvents - 1),
+                            key=f"m5_manual_ratio_v2_{index}_{solvent_name}",
                         )
                     )
+                total_pct = float(sum(raw_percentages))
+                if total_pct <= 0:
+                    st.error("Tổng tỷ lệ thể tích phải lớn hơn 0%.")
+                    weights_array = None
+                    optimization_ok = False
+                else:
+                    weights_array = np.array(raw_percentages, dtype=float) / total_pct
+                    optimization_ok = True
+                    optimization_message = "Đã chuẩn hóa tỷ lệ thể tích thủ công về tổng 100%."
+
+            if optimization_ok and weights_array is not None:
+                # Giả định trộn gần lý tưởng: HSP hỗn hợp là trung bình theo phần thể tích.
+                mix_hsp = np.dot(weights_array, solvent_matrix)
+                diff_hsp = mix_hsp - target_vec
+                ra_value = float(
+                    np.sqrt(4.0 * diff_hsp[0] ** 2 + diff_hsp[1] ** 2 + diff_hsp[2] ** 2)
+                )
+                red_value = (ra_value / r0_value) if r0_value is not None else None
+
+                st.markdown("---")
+                st.subheader(f"📊 4. Kết quả HSP cho {target_name}")
+                metric_cols = st.columns(3)
+                metric_cols[0].metric("Khoảng cách Hansen Ra", f"{ra_value:.3f} MPa½")
+                if red_value is not None:
+                    metric_cols[1].metric("RED = Ra/R₀", f"{red_value:.3f}")
+                else:
+                    metric_cols[1].metric("RED", "Chưa đủ R₀")
+                metric_cols[2].metric("Số dung môi", str(len(selected_solvents)))
+
+                ratio_df = pd.DataFrame(
+                    {
+                        "Dung môi": selected_solvents,
+                        "Tỷ lệ thể tích (%)": weights_array * 100.0,
+                        "δD": solvent_matrix[:, 0],
+                        "δP": solvent_matrix[:, 1],
+                        "δH": solvent_matrix[:, 2],
+                    }
+                )
+                st.markdown("**Tỷ lệ phối trộn và HSP thành phần**")
+                st.dataframe(
+                    ratio_df.style.format(
+                        {"Tỷ lệ thể tích (%)": "{:.2f}%", "δD": "{:.2f}", "δP": "{:.2f}", "δH": "{:.2f}"}
+                    ),
+                    use_container_width=True,
+                    hide_index=True,
+                )
+                st.write(
+                    f"**HSP hỗn hợp ước tính:** δD = {mix_hsp[0]:.2f}; "
+                    f"δP = {mix_hsp[1]:.2f}; δH = {mix_hsp[2]:.2f} MPa½."
+                )
+
+                if red_value is None:
+                    st.info(
+                        "Chỉ có thể so sánh khoảng cách Ra với bộ HSP mục tiêu. "
+                        "Chưa có R₀ nên không đánh giá RED hoặc phân loại trong/ngoài cầu Hansen."
+                    )
+                elif red_value < 1.0:
+                    st.success(
+                        "Theo bộ R₀ được cung cấp, điểm HSP của hỗn hợp nằm trong cầu Hansen "
+                        "(RED < 1). Đây là dự đoán tương thích theo mô hình, cần kiểm chứng thực nghiệm."
+                    )
+                else:
+                    st.warning(
+                        "Theo bộ R₀ được cung cấp, điểm HSP của hỗn hợp nằm ngoài cầu Hansen "
+                        "(RED ≥ 1), gợi ý mức tương thích thấp hơn theo mô hình. Cần kiểm chứng thực nghiệm."
+                    )
+
+                st.markdown("---")
+                st.subheader("🌌 5. Trực quan hóa không gian Hansen")
+                chart_left, chart_right = st.columns([1, 1.2])
+                with chart_left:
+                    radar_df = pd.DataFrame(
+                        {
+                            "Thành phần": ["δD", "δP", "δH"],
+                            "Chất mục tiêu": target_vec,
+                            "Hỗn hợp": mix_hsp,
+                        }
+                    ).melt(
+                        id_vars="Thành phần", var_name="Đối tượng", value_name="HSP (MPa½)"
+                    )
+                    fig_radar = px.line_polar(
+                        radar_df,
+                        r="HSP (MPa½)",
+                        theta="Thành phần",
+                        color="Đối tượng",
+                        line_close=True,
+                        markers=True,
+                        template="plotly_white",
+                    )
+                    fig_radar.update_traces(fill="toself", opacity=0.65)
+                    fig_radar.update_layout(margin=dict(l=25, r=25, t=35, b=35))
+                    st.plotly_chart(fig_radar, use_container_width=True)
+
+                with chart_right:
+                    fig_3d = go.Figure()
+                    fig_3d.add_trace(
+                        go.Scatter3d(
+                            x=[target_vec[0]], y=[target_vec[1]], z=[target_vec[2]],
+                            mode="markers+text", marker=dict(size=9, color="red", symbol="diamond"),
+                            name="Chất mục tiêu", text=[target_name], textposition="top center",
+                        )
+                    )
+                    fig_3d.add_trace(
+                        go.Scatter3d(
+                            x=solvent_matrix[:, 0], y=solvent_matrix[:, 1], z=solvent_matrix[:, 2],
+                            mode="markers+text", marker=dict(size=5, color="gray"),
+                            name="Dung môi thành phần", text=selected_solvents,
+                            textposition="bottom center",
+                        )
+                    )
+                    fig_3d.add_trace(
+                        go.Scatter3d(
+                            x=[mix_hsp[0]], y=[mix_hsp[1]], z=[mix_hsp[2]],
+                            mode="markers+text", marker=dict(size=10, color="blue", symbol="circle"),
+                            name="Hỗn hợp ước tính", text=["Hỗn hợp"], textposition="top center",
+                        )
+                    )
+                    fig_3d.add_trace(
+                        go.Scatter3d(
+                            x=[target_vec[0], mix_hsp[0]],
+                            y=[target_vec[1], mix_hsp[1]],
+                            z=[target_vec[2], mix_hsp[2]],
+                            mode="lines", line=dict(color="purple", width=4, dash="dash"),
+                            name=f"Ra = {ra_value:.2f}",
+                        )
+                    )
+                    fig_3d.update_layout(
+                        scene=dict(
+                            xaxis_title="δD – Phân tán",
+                            yaxis_title="δP – Phân cực",
+                            zaxis_title="δH – Liên kết hydro",
+                        ),
+                        margin=dict(l=5, r=5, b=5, t=25),
+                        legend=dict(orientation="h", y=-0.12),
+                    )
                     st.plotly_chart(fig_3d, use_container_width=True)
+
+                if not target_source.strip():
+                    st.warning(
+                        "Kết quả chưa có thông tin nguồn HSP của chất mục tiêu. "
+                        "Hãy bổ sung nguồn trước khi trích dẫn số liệu này trong báo cáo."
+                    )
+                st.caption(
+                    "Giới hạn mô hình: giả định HSP hỗn hợp tuyến tính theo phần thể tích; "
+                    "không mô phỏng tương tác không lý tưởng, độ nhớt, khuếch tán, nhiệt độ, "
+                    "cấu trúc nền nguyên liệu hoặc hiệu suất thu hồi. Vì vậy không diễn giải "
+                    "Ra/RED thành phần trăm hiệu suất chiết."
+                )
+
     except Exception as e:
-        st.error(f"❌ Có lỗi xảy ra trong quá trình tính toán hoặc render: {e}")
+        st.error(
+            f"❌ Có lỗi trong Module 5: {e}. Hãy kiểm tra thông số HSP, tỷ lệ dung môi "
+            "và dữ liệu dung môi đã nhập."
+        )
+
 elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"]:
     import numpy as np
     import pandas as pd
