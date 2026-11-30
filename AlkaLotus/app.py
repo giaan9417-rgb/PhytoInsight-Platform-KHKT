@@ -587,8 +587,6 @@ elif (
     ]
     or "4. Phân tích" in page
 ):
-    import io
-    import hashlib
     import pandas as pd
     import plotly.express as px
     import streamlit as st
@@ -626,7 +624,7 @@ elif (
         st.info(
             "**Các bước thực hiện:**\n"
             "1. Bắt đầu với 7 alkaloid mẫu hoặc nhập thêm hợp chất bất kỳ có SMILES hợp lệ.\n"
-            "2. Có thể thêm từng dòng, nhập hàng loạt bằng CSV/SMI hoặc tải cấu trúc SDF.\n"
+            "2. Bấm dấu + ở cuối bảng để thêm dòng và nhập SMILES trực tiếp.\n"
             "3. Hệ thống tạo Morgan fingerprint (radius = 2, 2048 bit).\n"
             "4. Xem bảng so sánh, biểu đồ và ma trận Tanimoto.\n\n"
             "**Lưu ý:** Tanimoto phản ánh độ giống nhau về cấu trúc theo "
@@ -641,8 +639,8 @@ elif (
         "Morgan radius 2 (ECFP4-like), 2048 bit, có xét thông tin lập thể."
     )
     st.info(
-        "Module không giới hạn ở 7 alkaloid mẫu. Người dùng có thể mở rộng thư viện "
-        "bằng SMILES hoặc tệp cấu trúc của các hợp chất khác; chỉ cấu trúc hợp lệ "
+        "Module không giới hạn ở 7 alkaloid mẫu. Người dùng có thể thêm không giới hạn "
+        "hợp chất bằng cách nhập trực tiếp tên và SMILES vào bảng; chỉ cấu trúc hợp lệ "
         "mới được đưa vào phép tính."
     )
 
@@ -691,129 +689,25 @@ elif (
 
     st.markdown("### 2. Mở rộng thư viện hợp chất")
     st.caption(
-        "Bảy alkaloid được nạp sẵn chỉ là bộ dữ liệu khởi đầu. Có thể thêm hợp chất "
-        "khác bằng cách nhập trực tiếp vào bảng hoặc tải CSV, SMI/TXT hay SDF. "
-        "Mỗi cấu trúc cần có SMILES hợp lệ; PubChem CID có thể để trống nếu là chất mới/tự nhập."
+        "Bảy alkaloid mẫu đã được nạp sẵn. Để mở rộng, bấm dấu + ở cuối bảng "
+        "và nhập tên hợp chất, PubChem CID (nếu có) cùng SMILES trực tiếp vào các ô. "
+        "Không cần tải lên tệp. Chỉ cấu trúc SMILES hợp lệ mới được đưa vào phép tính."
     )
-
-    template_df = pd.DataFrame(
-        [{"Hợp chất": "Ten_hop_chat_moi", "PubChem CID": "", "SMILES": ""}]
-    )
-    st.download_button(
-        "⬇️ Tải mẫu CSV để nhập nhiều hợp chất",
-        data=template_df.to_csv(index=False).encode("utf-8-sig"),
-        file_name="mau_nhap_hop_chat_tanimoto.csv",
-        mime="text/csv",
-        key="m4_download_csv_template_v3",
-    )
-    uploaded_structures = st.file_uploader(
-        "Nhập hàng loạt cấu trúc (CSV / SMI / TXT / SDF)",
-        type=["csv", "smi", "txt", "sdf"],
-        accept_multiple_files=False,
-        key="m4_structure_upload_v3",
-        help=(
-            "CSV cần có cột Hợp chất (hoặc Name) và SMILES. SDF đọc tên từ thuộc tính _Name. "
-            "SMI/TXT: mỗi dòng gồm SMILES, sau đó là tên hợp chất."
-        ),
-    )
-
-    imported_rows = []
-    import_error = None
-    upload_hash = "no_upload"
-    if uploaded_structures is not None:
-        raw_bytes = uploaded_structures.getvalue()
-        upload_hash = hashlib.sha256(raw_bytes).hexdigest()[:12]
-        suffix = uploaded_structures.name.lower().rsplit(".", 1)[-1]
-        try:
-            if suffix == "csv":
-                imported_csv = pd.read_csv(io.BytesIO(raw_bytes), dtype=str, sep=None, engine="python")
-                normalized_columns = {str(c).strip().lower(): c for c in imported_csv.columns}
-                name_col = next(
-                    (normalized_columns[k] for k in ["hợp chất", "ten hop chat", "name", "compound", "compound_name"] if k in normalized_columns),
-                    None,
-                )
-                smiles_col = next(
-                    (normalized_columns[k] for k in ["smiles", "canonical_smiles", "isomeric_smiles"] if k in normalized_columns),
-                    None,
-                )
-                cid_col = next(
-                    (normalized_columns[k] for k in ["pubchem cid", "cid"] if k in normalized_columns),
-                    None,
-                )
-                if smiles_col is None:
-                    raise ValueError("CSV phải có cột SMILES hoặc Isomeric_SMILES.")
-                for idx, item in imported_csv.iterrows():
-                    smi = "" if pd.isna(item[smiles_col]) else str(item[smiles_col]).strip()
-                    if not smi:
-                        continue
-                    nm = (
-                        str(item[name_col]).strip()
-                        if name_col is not None and pd.notna(item[name_col]) and str(item[name_col]).strip()
-                        else f"Hợp chất nhập CSV {idx + 1}"
-                    )
-                    cid_val = (
-                        str(item[cid_col]).strip()
-                        if cid_col is not None and pd.notna(item[cid_col])
-                        else ""
-                    )
-                    imported_rows.append({"Hợp chất": nm, "PubChem CID": cid_val, "SMILES": smi})
-            elif suffix == "sdf":
-                supplier = Chem.ForwardSDMolSupplier(io.BytesIO(raw_bytes), sanitize=True, removeHs=True)
-                for idx, mol in enumerate(supplier):
-                    if mol is None:
-                        continue
-                    nm = mol.GetProp("_Name").strip() if mol.HasProp("_Name") else f"Hợp chất SDF {idx + 1}"
-                    cid_val = ""
-                    for prop_name in ["PUBCHEM_COMPOUND_CID", "PubChem CID", "CID"]:
-                        if mol.HasProp(prop_name):
-                            cid_val = mol.GetProp(prop_name).strip()
-                            break
-                    imported_rows.append({
-                        "Hợp chất": nm,
-                        "PubChem CID": cid_val,
-                        "SMILES": Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True),
-                    })
-            else:  # .smi hoặc .txt: SMILES trước, tên sau
-                text_content = raw_bytes.decode("utf-8-sig", errors="replace")
-                for idx, line in enumerate(text_content.splitlines()):
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    parts = line.split(None, 1)
-                    smi = parts[0]
-                    nm = parts[1].strip() if len(parts) > 1 else f"Hợp chất nhập {idx + 1}"
-                    imported_rows.append({"Hợp chất": nm, "PubChem CID": "", "SMILES": smi})
-        except Exception as exc:
-            import_error = str(exc)
-
-    if import_error:
-        st.error(f"Không đọc được tệp cấu trúc: {import_error}")
-    if imported_rows:
-        st.success(f"Đã đọc {len(imported_rows)} dòng cấu trúc từ tệp. Các dòng sẽ được kiểm tra SMILES trước khi tính.")
-    elif uploaded_structures is not None and not import_error:
-        st.warning("Không tìm thấy cấu trúc hợp lệ trong tệp đã tải lên.")
-
-    compounds_for_editor = default_compounds.copy()
-    if imported_rows:
-        compounds_for_editor = pd.concat(
-            [compounds_for_editor, pd.DataFrame(imported_rows)], ignore_index=True
-        )
-
-    st.markdown("#### Bảng cấu trúc – có thể thêm/xóa/sửa dòng")
+    st.markdown("#### Bảng cấu trúc – nhập, sửa hoặc thêm dòng trực tiếp")
     compounds_df = st.data_editor(
-        compounds_for_editor,
-        key=f"m4_structures_editor_v3_{upload_hash}",
+        default_compounds,
+        key="m4_structures_editor_inline_v4",
         num_rows="dynamic",
         use_container_width=True,
         hide_index=True,
         column_config={
             "Hợp chất": st.column_config.TextColumn("Hợp chất", required=True),
             "PubChem CID": st.column_config.TextColumn(
-                "PubChem CID", help="Để trống nếu là cấu trúc tự nhập."
+                "PubChem CID", help="Có thể để trống đối với hợp chất tự nhập."
             ),
             "SMILES": st.column_config.TextColumn(
                 "SMILES", required=True, width="large",
-                help="Nhập SMILES isomeric của đúng cấu trúc cần so sánh."
+                help="Dán SMILES isomeric của cấu trúc cần phân tích."
             ),
         },
     )
@@ -964,13 +858,7 @@ elif (
             use_container_width=True,
             hide_index=True,
         )
-        st.download_button(
-            "⬇️ Tải bảng Tanimoto (CSV)",
-            data=df_comparison.to_csv(index=False).encode("utf-8-sig"),
-            file_name="ket_qua_tanimoto.csv",
-            mime="text/csv",
-            key="m4_download_tanimoto_v3",
-        )
+        st.caption("Có thể xem trực tiếp và đối chiếu các giá trị trong bảng trên.")
 
         df_long = df_comparison.melt(
             id_vars="Hợp chất",
@@ -1033,13 +921,7 @@ elif (
             use_container_width=True,
             hide_index=True,
         )
-        st.download_button(
-            "⬇️ Tải bảng descriptor (CSV)",
-            data=df_descriptors.to_csv(index=False).encode("utf-8-sig"),
-            file_name="descriptor_hoa_ly.csv",
-            mime="text/csv",
-            key="m4_download_descriptors_v3",
-        )
+        st.caption("Các descriptor được tính trực tiếp từ SMILES và hiển thị trong bảng.")
 
         st.success(
             f"Đã tính fingerprint và Tanimoto cho {len(sample_records)} hợp chất hợp lệ."
@@ -1109,7 +991,6 @@ elif (
 
 # --- MODULE 5: TỐI ƯU HỆ DUNG MÔI THEO KHÔNG GIAN HANSEN ---
 elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
-    import io
     import hashlib
     import numpy as np
     import pandas as pd
@@ -1206,89 +1087,57 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
         st.markdown("---")
         st.subheader("2. Khai báo thông số HSP của chất mục tiêu")
         st.caption(
-            "Module 5 không giới hạn ở 7 alkaloid. Bạn có thể chọn chất đã thêm ở Module 4, "
-            "nhập tên chất mới hoặc nạp một thư viện HSP gồm nhiều hợp chất bằng CSV. "
+            "Module 5 không giới hạn ở 7 alkaloid. Bạn có thể chọn chất đã thêm ở Module 4 "
+            "hoặc nhập chất mới và khai báo HSP trực tiếp trong các ô bên dưới. "
             "Các thông số δD, δP, δH và R₀ (nếu dùng RED) phải có nguồn hoặc phương pháp xác định rõ ràng."
         )
 
-        # Mẫu CSV cho phép người dùng chuẩn bị thư viện HSP của nhiều chất.
-        hsp_template = pd.DataFrame(
+        st.markdown("#### Bảng nhập HSP cho nhiều hợp chất – nhập trực tiếp")
+        st.caption(
+            "Bấm dấu + ở cuối bảng để thêm chất mới. Nhập δD, δP, δH; có thể bổ sung "
+            "R₀ và nguồn tham khảo. Không cần tải lên CSV. Các ô để trống sẽ không được "
+            "xem là dữ liệu HSP hợp lệ."
+        )
+        hsp_input_defaults = pd.DataFrame(
             [{
-                "Hợp chất": "Ten_hop_chat",
-                "δD": "",
-                "δP": "",
-                "δH": "",
-                "R0": "",
+                "Hợp chất": "",
+                "δD": None,
+                "δP": None,
+                "δH": None,
+                "R0": None,
                 "Nguồn": "",
             }]
         )
-        st.download_button(
-            "⬇️ Tải mẫu CSV thư viện HSP",
-            data=hsp_template.to_csv(index=False).encode("utf-8-sig"),
-            file_name="mau_thu_vien_HSP.csv",
-            mime="text/csv",
-            key="m5_download_hsp_template_v3",
+        hsp_input_df = st.data_editor(
+            hsp_input_defaults,
+            key="m5_hsp_library_editor_inline_v4",
+            num_rows="dynamic",
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "Hợp chất": st.column_config.TextColumn("Hợp chất", required=True),
+                "δD": st.column_config.NumberColumn("δD (MPa½)", min_value=0.0, format="%.2f"),
+                "δP": st.column_config.NumberColumn("δP (MPa½)", min_value=0.0, format="%.2f"),
+                "δH": st.column_config.NumberColumn("δH (MPa½)", min_value=0.0, format="%.2f"),
+                "R0": st.column_config.NumberColumn("R₀ (MPa½, nếu có)", min_value=0.0, format="%.2f"),
+                "Nguồn": st.column_config.TextColumn("Nguồn / DOI / phương pháp"),
+            },
         )
-        hsp_upload = st.file_uploader(
-            "Nạp dữ liệu HSP cho nhiều hợp chất (CSV, tùy chọn)",
-            type=["csv"],
-            key="m5_hsp_library_upload_v3",
-            help="CSV gồm Hợp chất, δD, δP, δH; có thể thêm R0 và Nguồn. Không nhập số liệu ước đoán như số liệu thực nghiệm.",
-        )
+        hsp_library = hsp_input_df.copy()
+        hsp_library["Hợp chất"] = hsp_library["Hợp chất"].fillna("").astype(str).str.strip()
+        for _col in ["δD", "δP", "δH", "R0"]:
+            hsp_library[_col] = pd.to_numeric(hsp_library[_col], errors="coerce")
+        hsp_library["Nguồn"] = hsp_library["Nguồn"].fillna("").astype(str).str.strip()
+        hsp_library = hsp_library[
+            (hsp_library["Hợp chất"] != "")
+            & hsp_library[["δD", "δP", "δH"]].notna().all(axis=1)
+            & (hsp_library[["δD", "δP", "δH"]] >= 0).all(axis=1)
+        ].drop_duplicates(subset=["Hợp chất"], keep="last").reset_index(drop=True)
+        hsp_input_version = "inline_hsp_table_v4"
+        if not hsp_library.empty:
+            st.success(f"Đã nhận {len(hsp_library)} bộ thông số HSP hợp lệ từ bảng nhập trực tiếp.")
 
-        hsp_library = pd.DataFrame(
-            columns=["Hợp chất", "δD", "δP", "δH", "R0", "Nguồn"]
-        )
-        hsp_file_hash = "no_hsp_file"
-        if hsp_upload is not None:
-            hsp_bytes = hsp_upload.getvalue()
-            hsp_file_hash = hashlib.sha256(hsp_bytes).hexdigest()[:10]
-            try:
-                raw_hsp = pd.read_csv(io.BytesIO(hsp_bytes), dtype=str, sep=None, engine="python")
-                colmap = {str(col).strip().lower(): col for col in raw_hsp.columns}
-
-                def _m5_find_col(candidates):
-                    return next((colmap[c] for c in candidates if c in colmap), None)
-
-                name_col = _m5_find_col(["hợp chất", "ten hop chat", "name", "compound", "compound_name"])
-                dd_col = _m5_find_col(["δd", "dd", "delta_d", "deltad"])
-                dp_col = _m5_find_col(["δp", "dp", "delta_p", "deltap"])
-                dh_col = _m5_find_col(["δh", "dh", "delta_h", "deltah"])
-                r0_col = _m5_find_col(["r0", "r₀", "radius", "hansen_radius"])
-                source_col = _m5_find_col(["nguồn", "nguon", "source", "doi", "reference"])
-                if not all([name_col, dd_col, dp_col, dh_col]):
-                    raise ValueError("CSV cần có các cột Hợp chất, δD, δP và δH.")
-
-                normalized_hsp = pd.DataFrame(
-                    {
-                        "Hợp chất": raw_hsp[name_col].fillna("").astype(str).str.strip(),
-                        "δD": pd.to_numeric(raw_hsp[dd_col].astype(str).str.replace(",", ".", regex=False), errors="coerce"),
-                        "δP": pd.to_numeric(raw_hsp[dp_col].astype(str).str.replace(",", ".", regex=False), errors="coerce"),
-                        "δH": pd.to_numeric(raw_hsp[dh_col].astype(str).str.replace(",", ".", regex=False), errors="coerce"),
-                        "R0": (
-                            raw_hsp[r0_col].fillna("").astype(str).str.strip()
-                            if r0_col else ""
-                        ),
-                        "Nguồn": (
-                            raw_hsp[source_col].fillna("").astype(str).str.strip()
-                            if source_col else ""
-                        ),
-                    }
-                )
-                normalized_hsp = normalized_hsp[
-                    (normalized_hsp["Hợp chất"] != "")
-                    & normalized_hsp[["δD", "δP", "δH"]].notna().all(axis=1)
-                    & (normalized_hsp[["δD", "δP", "δH"]] >= 0).all(axis=1)
-                ].drop_duplicates(subset=["Hợp chất"], keep="last")
-                hsp_library = normalized_hsp.reset_index(drop=True)
-                if hsp_library.empty:
-                    st.warning("CSV đã tải nhưng không có dòng HSP hợp lệ; kiểm tra lại tên cột và dữ liệu số.")
-                else:
-                    st.success(f"Đã nạp {len(hsp_library)} hồ sơ HSP hợp lệ từ CSV.")
-            except Exception as exc:
-                st.error(f"Không đọc được thư viện HSP CSV: {exc}")
-
-        # Kết hợp danh mục tên từ Module 4 và thư viện HSP tải lên.
+        # Kết hợp danh mục tên từ Module 4 và bảng HSP nhập trực tiếp.
         m4_catalog = st.session_state.get("m4_compounds_catalog", [])
         m4_names = []
         if isinstance(m4_catalog, list):
@@ -1333,7 +1182,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                 key="m5_target_name_v3",
             )
 
-        # Nếu chất đã có trong thư viện HSP CSV, nạp thông số làm giá trị khởi tạo.
+        # Nếu chất đã có trong bảng HSP phía trên, dùng thông số làm giá trị khởi tạo.
         hsp_match = None
         if target_name and not hsp_library.empty:
             matched_rows = hsp_library[hsp_library["Hợp chất"].str.casefold() == target_name.strip().casefold()]
@@ -1341,7 +1190,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                 hsp_match = matched_rows.iloc[-1]
 
         target_key = hashlib.sha256(
-            f"{target_name}|{hsp_file_hash}".encode("utf-8")
+            f"{target_name}|{hsp_input_version}".encode("utf-8")
         ).hexdigest()[:10]
         default_dd = float(hsp_match["δD"]) if hsp_match is not None else 0.0
         default_dp = float(hsp_match["δP"]) if hsp_match is not None else 0.0
@@ -1359,12 +1208,12 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
             "δH của chất mục tiêu (MPa½)", min_value=0.0, value=default_dh, step=0.1,
             key=f"m5_target_dH_{target_key}"
         )
-        default_source = str(hsp_match["Nguồn"]) if hsp_match is not None else ""
+        default_source = ("" if hsp_match is None or pd.isna(hsp_match["Nguồn"]) else str(hsp_match["Nguồn"]))
         target_source = st.text_input(
             "Nguồn thông số HSP của chất mục tiêu (DOI/tài liệu/phương pháp tính):",
             value=default_source, key=f"m5_target_source_{target_key}"
         )
-        default_r0 = str(hsp_match["R0"]) if hsp_match is not None else ""
+        default_r0 = ("" if hsp_match is None or pd.isna(hsp_match["R0"]) else str(hsp_match["R0"]))
         r0_text = st.text_input(
             "R₀ (MPa½) – để trống nếu chưa có bán kính Hansen thực nghiệm:",
             value=default_r0, key=f"m5_target_r0_{target_key}"
