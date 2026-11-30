@@ -11,3 +11,4 @@ ipython_genutils
 rdkit
 matplotlib
 starlette==0.37.2
+rdkit>=2024.3.1
