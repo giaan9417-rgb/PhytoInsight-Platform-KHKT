@@ -579,102 +579,325 @@ nghiên cứu Alzheimer từ thảo dược tự nhiên.
                        file_name=f"AlkaLotus_Report_{selected_data['Name']}.txt", 
                        mime="text/plain")
 
-# --- MODULE 4: PHÂN TÍCH TƯƠNG ĐỒNG CẤU TRÚC PHÂN TỬ BẰNG TANIMOTO ---
+# --- MODULE 4: PHÂN TÍCH CẤU TRÚC & TƯƠNG ĐỒNG ĐA THÔNG SỐ ---
 elif (
     page
     in [
         "4. Phân tích cấu trúc",
-        "4. Phân tích Cấu trúc & Tương đồng Đa thông số (Tanimoto Liên tục)",
+        (
+            "4. Phân tích Cấu trúc & Tương đồng Đa thông số (Tanimoto Liên"
+            " tục)"
+        ),
     ]
     or "4. Phân tích" in page
 ):
+    import numpy as np
     import pandas as pd
     import plotly.express as px
     import streamlit as st
 
-    # RDKit dùng để đọc SMILES, tạo dấu vân tay phân tử và tính Tanimoto.
-    try:
-        from rdkit import Chem, DataStructs
-        from rdkit.Chem import Crippen, Descriptors, Lipinski, rdFingerprintGenerator, rdMolDescriptors
-    except ImportError:
-        st.error(
-            "Module 4 cần thư viện RDKit để tính Tanimoto từ cấu trúc phân tử. "
-            "Hãy thêm `rdkit` vào requirements.txt và triển khai lại ứng dụng."
-        )
-        st.code("rdkit>=2024.3.1", language="text")
-        st.stop()
-
-    st.title("🧬 Module 4: Phân tích tương đồng cấu trúc phân tử – Tanimoto")
+    # --- ĐOẠN CSS XÓA TRIỆT ĐỂ NÚT CỘNG (+) VÀ TRỪ (-) ---
     st.markdown(
-        "Tính độ tương đồng cấu trúc từ **SMILES và dấu vân tay phân tử Morgan**. "
-        "Các thông số hóa lý và kết quả docking được trình bày riêng, không đưa vào công thức Tanimoto."
+        """
+        <style>
+        button[data-testid="stNumberInputStepDown"],
+        button[data-testid="stNumberInputStepUp"] {
+            display: none !important;
+        }
+        </style>
+    """,
+        unsafe_allow_html=True,
     )
 
+    st.title(
+        "🧬 Module 4: Phân tích Cấu trúc & Tương đồng Đa thông số (Tanimoto Liên"
+        " tục)"
+    )
+
+    # --- HƯỚNG DẪN MODULE 4 ---
     with st.sidebar:
         st.markdown("---")
         st.markdown("### 📖 Hướng dẫn Module 4")
-        st.info(
-            "**Nguyên tắc:**\n"
-            "1. Nhập SMILES đúng cấu trúc của từng hợp chất.\n"
-            "2. Hệ thống chuyển SMILES thành dấu vân tay Morgan (radius = 2, 2048 bit).\n"
-            "3. Tính Tanimoto giữa các dấu vân tay bằng RDKit.\n"
-            "4. Xem bảng so sánh với Donepezil, Verubecestat và ma trận tương đồng.\n\n"
-            "**Lưu ý:** Tanimoto đo độ giống nhau về cấu trúc theo dấu vân tay đã chọn; "
-            "không trực tiếp chứng minh hoạt tính ức chế, hiệu quả điều trị hay độ tương đồng sinh học."
-        )
+        st.info("""
+        **Mục tiêu:** Đo lường và đánh giá độ tương đồng hóa lý - sinh học đa thông số giữa các hợp chất thử nghiệm với các thuốc đối chứng chuẩn (Donepezil & Verubecestat) bằng mô hình Tanimoto Liên tục (Continuous Tanimoto).
 
-    st.markdown("### 1. Cấu hình dấu vân tay phân tử")
-    fp_radius = 2
-    fp_bits = 2048
-    use_chirality = True
+        **Các bước thực hiện:**
+        1. **Nhập thông số:** Khai báo số lượng hợp chất và tùy chỉnh các chỉ số hóa lý (MW, LogP, TPSA, HBD, HBA) cùng năng lượng liên kết ($\Delta G$).
+        2. **So sánh Tanimoto:** Quan sát Bảng kết quả và Biểu đồ cột để xác định hợp chất có độ tương đồng cao nhất với thuốc đối chứng (tiệm cận 1.0).
+        3. **Đánh giá SAR & Heatmap:** Phân tích Ma trận Tương đồng Toàn diện và Biểu đồ Tương quan Đặc tính - Hoạt tính (SAR) để lựa chọn ứng viên tiềm năng nhất.
+        """)
+
+    st.markdown("""
+    **Cơ sở Khoa học Hóa tin học Cải tiến:**
+    Nhằm tránh các lỗi nghiêm trọng khi giải mã chuỗi cấu trúc (SMILES), hệ thống áp dụng mô hình toán học **Tanimoto Liên tục (Continuous Tanimoto / Ruzicka Similarity)**.
+    * **Đầu vào:** Hệ thống số hóa phân tử dựa trên các vector thông số (MW, LogP, TPSA, HBD, HBA, năng lượng liên kết).
+    * **Xử lý:** Dữ liệu được chuẩn hóa (Min-Max Scaling) để các thông số có đơn vị khác nhau đóng góp công bằng vào phép tính.
+    * **Đầu ra:** Đo lường chính xác mức độ tương đồng toàn diện giữa hợp chất thử nghiệm với các thuốc đối chứng chuẩn.
+    """)
+
+    # 1. Định nghĩa 2 Thuốc Đối chứng Chuẩn
+    REF_DRUGS = {
+        "Donepezil (Chuẩn AChE)": {
+            "MW": 379.50,
+            "LogP": 4.27,
+            "TPSA": 38.8,
+            "HBD": 0.0,
+            "HBA": 4.0,
+            "ΔG AChE": -7.9,
+            "ΔG BACE1": -8.9,
+        },
+        "Verubecestat (Chuẩn BACE1)": {
+            "MW": 409.41,
+            "LogP": 1.15,
+            "TPSA": 104.9,
+            "HBD": 2.0,
+            "HBA": 6.0,
+            "ΔG AChE": -8.5,
+            "ΔG BACE1": -8.5,
+        },
+    }
+
+    # 2. Giao diện Nhập liệu Thông số
+    st.subheader("⚙️ Nhập thông số Hợp chất Thử nghiệm")
     st.info(
-        "Thiết lập cố định để bảo đảm khả năng tái lập: **Morgan fingerprint, "
-        "radius = 2, 2048 bit, có xét thông tin lập thể**. Đây là cấu hình "
-        "Morgan radius 2 thường được gọi là ECFP4-like."
+        "💡 Nhập trực tiếp các chỉ số hóa lý và năng lượng. Hệ thống sẽ tự động"
+        " tổng hợp để tính toán độ tương đồng Tanimoto đa chiều."
     )
 
-    # SMILES của dạng phân tử mẹ trung hòa tra cứu từ PubChem.
-    # Donepezil: PubChem CID 3152.
-    # Verubecestat: PubChem CID 51352361.
-    DONEPEZIL_SMILES_DEFAULT = "COC1=C(C=C2C(=C1)CC(C2=O)CC3CCN(CC3)CC4=CC=CC=C4)OC"
-    VERUBECESTAT_SMILES_DEFAULT = "C[C@]1(CS(=O)(=O)N(C(=N1)N)C)C2=C(C=CC(=C2)NC(=O)C3=NC=C(C=C3)F)F"
-
-    with st.expander("⚗️ Cấu trúc thuốc đối chứng", expanded=False):
-        st.caption(
-            "Đối chứng được nhập dưới dạng phân tử mẹ (không kèm ion muối). "
-            "Có thể thay SMILES nếu nhóm dùng cấu trúc khác, nhưng phải ghi rõ nguồn và dạng cấu trúc."
-        )
-        donepezil_smiles = st.text_input(
-            "Donepezil – PubChem CID 3152",
-            value=DONEPEZIL_SMILES_DEFAULT,
-            key="m4_donepezil_smiles",
-        )
-        verubecestat_smiles = st.text_input(
-            "Verubecestat – PubChem CID 51352361",
-            value=VERUBECESTAT_SMILES_DEFAULT,
-            key="m4_verubecestat_smiles",
-        )
-
-    st.markdown("### 2. Nhập cấu trúc 7 alkaloid")
-    st.info(
-        "SMILES của 7 alkaloid đã được điền theo cấu trúc PubChem tương ứng. Hãy đối chiếu với SDF/MOL2/PDBQT thực tế mà nhóm đã dùng cho docking; nếu khác cấu trúc hoặc lập thể, cập nhật đúng SMILES trong bảng. Các điểm docking bên dưới được hiển thị riêng và không tham gia phép tính tương đồng."
+    num_comp = st.number_input(
+        "Số lượng hợp chất cần phân tích:", min_value=1, max_value=15, value=2
     )
 
-    # SMILES mặc định tra cứu theo PubChem CID:
-    # Nuciferine 10146; Nornuciferine (O-nornuciferine) 197017;
-    # Pronuciferine 200480; Roemerine 119204; Neferine 159654;
-    # Liensinine 160644; Isoliensinine 5274591.
-    # Lưu ý: cần đối chiếu từng cấu trúc với SDF/MOL2/PDBQT thực tế đã dùng.
-    default_compounds = pd.DataFrame(
-        [
-            {"Hợp chất": "Nuciferine", "SMILES": "CN1CCC2=CC(=C(C3=C2[C@H]1CC4=CC=CC=C43)OC)OC", "ΔG AChE": -8.2, "ΔG BACE1": -8.3},
-            {"Hợp chất": "Nornuciferine", "SMILES": "CN1CCC2=CC(=C(C3=C2[C@H]1CC4=CC=CC=C43)OC)O", "ΔG AChE": -8.1, "ΔG BACE1": -8.3},
-            {"Hợp chất": "Pronuciferine", "SMILES": "CN1CCC2=CC(=C(C3=C2[C@H]1CC34C=CC(=O)C=C4)OC)OC", "ΔG AChE": -8.6, "ΔG BACE1": -8.6},
-            {"Hợp chất": "Roemerine", "SMILES": "CN1CCC2=CC3=C(C4=C2[C@H]1CC5=CC=CC=C54)OCO3", "ΔG AChE": -8.6, "ΔG BACE1": -9.0},
-            {"Hợp chất": "Neferine", "SMILES": "CN1CCC2=CC(=C(C=C2[C@H]1CC3=CC=C(C=C3)OC)OC4=C(C=CC(=C4)C[C@@H]5C6=CC(=C(C=C6CCN5C)OC)OC)O)OC", "ΔG AChE": -7.5, "ΔG BACE1": -9.0},
-            {"Hợp chất": "Liensinine", "SMILES": "CN1CCC2=CC(=C(C=C2[C@H]1CC3=CC=C(C=C3)O)OC4=C(C=CC(=C4)C[C@@H]5C6=CC(=C(C=C6CCN5C)OC)OC)O)OC", "ΔG AChE": -7.5, "ΔG BACE1": -9.6},
-            {"Hợp chất": "Isoliensinine", "SMILES": "CN1CCC2=CC(=C(C=C2[C@H]1CC3=CC=C(C=C3)OC)OC4=C(C=CC(=C4)C[C@@H]5C6=CC(=C(C=C6CCN5C)OC)O)O)OC", "ΔG AChE": -7.7, "ΔG BACE1": -9.6},
-        ]
+    compounds_input = []
+
+    for i in range(int(num_comp)):
+        st.markdown(f"**🔹 Hợp chất #{i+1}**")
+        c_name = st.text_input(
+            f"Tên hợp chất #{i+1}:", value=f"Alkaloid_{i+1}", key=f"name_{i}"
+        )
+
+        col1, col2, col3 = st.columns(3)
+        c_mw = col1.number_input(
+            f"Khối lượng (MW) #{i+1}:",
+            value=281.35 + (i * 10.0),
+            format="%.2f",
+            key=f"mw_{i}",
+        )
+        c_logp = col2.number_input(
+            f"Độ phân cực (LogP) #{i+1}:",
+            value=2.50 + (i * 0.5),
+            format="%.2f",
+            key=f"logp_{i}",
+        )
+        c_tpsa = col3.number_input(
+            f"Diện tích bề mặt (TPSA) #{i+1}:",
+            value=20.0 + (i * 5.0),
+            format="%.2f",
+            key=f"tpsa_{i}",
+        )
+
+        col4, col5, col6 = st.columns(3)
+        c_hbd = col4.number_input(
+            f"Số liên kết cho H (HBD) #{i+1}:",
+            value=1.0,
+            format="%.1f",
+            key=f"hbd_{i}",
+        )
+        c_hba = col5.number_input(
+            f"Số liên kết nhận H (HBA) #{i+1}:",
+            value=2.0,
+            format="%.1f",
+            key=f"hba_{i}",
+        )
+        c_ga = col6.number_input(
+            f"ΔG AChE (kcal/mol) #{i+1}:",
+            value=-8.80,
+            format="%.2f",
+            key=f"ga_{i}",
+        )
+
+        c_gb = st.number_input(
+            f"ΔG BACE1 (kcal/mol) #{i+1}:",
+            value=-8.10,
+            format="%.2f",
+            key=f"gb_{i}",
+        )
+        st.divider()
+
+        compounds_input.append({
+            "Hợp chất": c_name,
+            "MW": float(c_mw),
+            "LogP": float(c_logp),
+            "TPSA": float(c_tpsa),
+            "HBD": float(c_hbd),
+            "HBA": float(c_hba),
+            "ΔG AChE": float(c_ga),
+            "ΔG BACE1": float(c_gb),
+        })
+
+    # Chỉ chạy thuật toán khi người dùng đã có dữ liệu hợp lệ
+    if len(compounds_input) > 0:
+        try:
+            # 3. Thuật toán xử lý và tính Tanimoto Liên tục
+            all_data = []
+            for name, props in REF_DRUGS.items():
+                row = {"Hợp chất": name}
+                row.update(props)
+                all_data.append(row)
+            all_data.extend(compounds_input)
+
+            df_all = pd.DataFrame(all_data)
+            features = [
+                "MW",
+                "LogP",
+                "TPSA",
+                "HBD",
+                "HBA",
+                "ΔG AChE",
+                "ΔG BACE1",
+            ]
+
+            # Chuẩn hóa Min-Max (0-1)
+            df_norm = df_all.copy()
+            for col in features:
+                min_val = df_norm[col].min()
+                max_val = df_norm[col].max()
+                if max_val > min_val:
+                    df_norm[col] = (df_norm[col] - min_val) / (
+                        max_val - min_val
+                    )
+                else:
+                    df_norm[col] = 1.0
+
+            # Hàm tính Tanimoto liên tục
+            def calc_continuous_tanimoto(vec1, vec2):
+                dot_product = np.dot(vec1, vec2)
+                sum_sq1 = np.dot(vec1, vec1)
+                sum_sq2 = np.dot(vec2, vec2)
+                denominator = sum_sq1 + sum_sq2 - dot_product
+                if denominator <= 0.0001:
+                    return 1.0
+                return round(dot_product / denominator, 3)
+
+            # 4. Tính toán Ma trận Tương đồng
+            matrix_size = len(df_norm)
+            sim_matrix = np.zeros((matrix_size, matrix_size))
+
+            for i in range(matrix_size):
+                vec_i = df_norm.iloc[i][features].values.astype(float)
+                for j in range(matrix_size):
+                    vec_j = df_norm.iloc[j][features].values.astype(float)
+                    sim_matrix[i, j] = calc_continuous_tanimoto(vec_i, vec_j)
+
+            names = df_norm["Hợp chất"].tolist()
+            df_sim_matrix = pd.DataFrame(
+                sim_matrix, index=names, columns=names
+            )
+
+            # Trích xuất kết quả đưa vào bảng
+            results_list = []
+            for i in range(2, matrix_size):
+                results_list.append({
+                    "Hợp chất": names[i],
+                    "Tanimoto vs Donepezil": df_sim_matrix.iloc[i, 0],
+                    "Tanimoto vs Verubecestat": df_sim_matrix.iloc[i, 1],
+                })
+            df_results = pd.DataFrame(results_list)
+
+            # 5. Xuất Trực quan Hóa
+            st.markdown("---")
+            st.subheader("📊 Bảng Kết quả Tương đồng Tanimoto Đa thông số")
+            st.dataframe(df_results, use_container_width=True)
+
+            st.subheader("📈 Biểu đồ Cột: So sánh Tương đồng với Thuốc Chuẩn")
+            df_melted = df_results.melt(
+                id_vars=["Hợp chất"],
+                value_vars=[
+                    "Tanimoto vs Donepezil",
+                    "Tanimoto vs Verubecestat",
+                ],
+                var_name="Đối tượng So sánh",
+                value_name="Độ Tương Đồng",
+            )
+
+            fig_bar = px.bar(
+                df_melted,
+                x="Hợp chất",
+                y="Độ Tương Đồng",
+                color="Đối tượng So sánh",
+                barmode="group",
+                title="Mức độ tương đồng so với Thuốc chuẩn",
+                color_discrete_sequence=["#1f77b4", "#ff7f0e"],
+            )
+            fig_bar.update_layout(yaxis=dict(range=[0, 1.1]))
+            st.plotly_chart(fig_bar, use_container_width=True)
+
+            st.subheader(
+                "🧩 Ma trận Tương đồng Toàn diện (Similarity Matrix)"
+            )
+            fig_matrix = px.imshow(
+                df_sim_matrix,
+                labels=dict(
+                    x="Hợp chất",
+                    y="Hợp chất",
+                    color="Chỉ số độ tương đồng",  
+                ),
+                x=names,
+                y=names,
+                color_continuous_scale="Blues",
+                text_auto=True,
+                aspect="auto",
+            )
+            fig_matrix.update_xaxes(side="top")
+            st.plotly_chart(fig_matrix, use_container_width=True)
+
+            st.subheader("🎯 Biểu đồ Tương quan Đặc tính - Hoạt tính (SAR)")
+            plot_sar_data = []
+            for i in range(matrix_size):
+                c_type = (
+                    "Thuốc Chuẩn AChE"
+                    if i == 0
+                    else (
+                        "Thuốc Chuẩn BACE1"
+                        if i == 1
+                        else "Hợp chất thử nghiệm"
+                    )
+                )
+                plot_sar_data.append({
+                    "Hợp chất": names[i],
+                    "Tanimoto vs Donepezil": df_sim_matrix.iloc[i, 0],
+                    "ΔG AChE (kcal/mol)": float(
+                        df_all.iloc[i]["ΔG AChE"]
+                    ),
+                    "Loại": c_type,
+                })
+            df_sar = pd.DataFrame(plot_sar_data)
+
+            fig_sar = px.scatter(
+                df_sar,
+                x="Tanimoto vs Donepezil",
+                y="ΔG AChE (kcal/mol)",
+                color="Loại",
+                text="Hợp chất",
+                size_max=15,
+                title=(
+                    "Phân tích SAR: Tương đồng vs Donepezil và Năng lượng"
+                    " Liên kết"
+                ),
+            )
+            fig_sar.update_traces(
+                textposition="top center",
+                marker=dict(size=12, line=dict(width=1, color="black")),
+            )
+            fig_sar.update_yaxes(autorange="reversed")
+            st.plotly_chart(fig_sar, use_container_width=True)
+
+            st.success("✅ Module 4 đã chạy thành công!")
+        except Exception as e:
+            st.error(
+                f"❌ Có lỗi toán học xảy ra trong quá trình tính toán: {e}."
+                " Vui lòng kiểm tra lại các thông số nhập vào."
+            )
 elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
     import numpy as np
     import pandas as pd
