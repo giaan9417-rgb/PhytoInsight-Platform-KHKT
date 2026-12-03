@@ -255,162 +255,254 @@ if page == "1. Thư viện Alkaloid":
         st.session_state.selected_compound = choice
         st.success(f"Đã chọn **{choice}**. Dữ liệu đã sẵn sàng ở các Module sau!")
         st.rerun() 
-# --- MODULE 2: VIRTUAL DOCKING LAB (BẢN NÂNG CẤP GIAO DIỆN) ---
+
+# --- MODULE 2: VIRTUAL DOCKING LAB ---
 elif page == "2. Mô phỏng Docking 3D":
     st.title("🔬 Virtual Docking Lab (In Silico)")
 
-    # --- SIDEBAR HƯỚNG DẪN THAO TÁC 3D ---
+    # --- SIDEBAR HƯỚNG DẪN ---
     with st.sidebar:
-        st.header("🎮 Điều khiển Mô hình 3D")
+        st.header("🎮 Điều khiển mô hình 3D")
         st.info("""
         **Thao tác chuột:**
         - **Xoay:** Nhấn giữ chuột trái và di chuyển.
         - **Phóng to/Thu nhỏ:** Sử dụng con lăn chuột.
         - **Di chuyển (Pan):** Nhấn giữ chuột phải.
-        
-        **Giải thích màu sắc:**
-        - **Protein (Dải xoắn):** Cấu trúc Enzyme đích.
-        - **Ligand (Que):** Hợp chất Alkaloid đang thử nghiệm.
-        - **Vùng sáng:** Binding Site (Túi liên kết).
+
+        **Thành phần mô hình:**
+        - **Protein:** Cấu trúc enzyme đích.
+        - **Ligand:** Phân tử Alkaloid được khảo sát.
+        - **Binding Site:** Vùng gắn kết của protein.
         """)
         st.divider()
         st.caption(
-            "Dữ liệu trích xuất từ Bảng 2 & Chương 2 - Báo cáo Nghiên cứu"
-            " 2026."
+            "Dữ liệu docking được tổng hợp từ kết quả nghiên cứu "
+            "và phân tích tương tác phân tử."
         )
 
-    # DATABASE GỐC 
+    # --- DATABASE AFFINITY ---
+    # Đơn vị: kcal/mol
     alkaloid_db = {
         "Nuciferine": {
-            "BACE1": {"dg": -8.3, "amin": "Asp32", "stab": 75},
-            "AChE": {"dg": -8.2, "amin": "Trp286", "stab": 70},
+            "BACE1": {"dg": -8.3},
+            "AChE": {"dg": -8.2},
         },
         "Nornuciferine": {
-            "BACE1": {"dg": -8.3, "amin": "Gly120", "stab": 72},
-            "AChE": {"dg": -8.1, "amin": "Tyr124", "stab": 68},
+            "BACE1": {"dg": -8.3},
+            "AChE": {"dg": -8.1},
         },
         "Roemerine": {
-            "BACE1": {"dg": -9.0, "amin": "Asp32/Asp228", "stab": 88},
-            "AChE": {"dg": -8.6, "amin": "Trp286", "stab": 90},
+            "BACE1": {"dg": -9.0},
+            "AChE": {"dg": -8.6},
         },
         "Pronuciferine": {
-            "BACE1": {"dg": -8.6, "amin": "Ser203", "stab": 78},
-            "AChE": {"dg": -7.6, "amin": "Phe338", "stab": 80},
+            "BACE1": {"dg": -8.6},
+            "AChE": {"dg": -8.6},
         },
         "Liensinine": {
-            "BACE1": {"dg": -9.6, "amin": "Asp32", "stab": 95},
-            "AChE": {"dg": -7.5, "amin": "His447", "stab": 65},
+            "BACE1": {"dg": -9.6},
+            "AChE": {"dg": -7.5},
         },
         "Neferine": {
-            "BACE1": {"dg": -9.0, "amin": "Tyr124", "stab": 85},
-            "AChE": {"dg": -7.5, "amin": "Trp286", "stab": 62},
+            "BACE1": {"dg": -9.0},
+            "AChE": {"dg": -7.5},
         },
         "Isoliensinine": {
-            "BACE1": {"dg": -9.6, "amin": "Asp32/Asp228", "stab": 96},
-            "AChE": {"dg": -7.7, "amin": "Trp286", "stab": 72},
+            "BACE1": {"dg": -9.6},
+            "AChE": {"dg": -7.7},
         },
     }
+
+    # --- CÁC TƯƠNG TÁC ĐÃ ĐƯỢC ĐỐI CHIẾU ---
+    # Chỉ hiển thị những tương tác có dữ liệu xác nhận.
+    interaction_db = {
+        "Roemerine": {
+            "AChE": [
+                ("Liên kết hydrogen thông thường", "Tyr72"),
+                ("Liên kết hydrogen C–H", "Ser293"),
+                ("Tương tác π–π", "Trp286"),
+                ("Tương tác π–Alkyl", "Tyr72, Trp286"),
+            ],
+        },
+        "Liensinine": {
+            "BACE1": [
+                ("Tương tác π–Anion", "Asp32"),
+                ("Tương tác π–π", "Tyr71"),
+                ("Liên kết hydrogen thông thường", "Thr232"),
+                ("Liên kết hydrogen C–H", "Tyr71, Gln73, Thr231"),
+            ],
+        },
+        "Isoliensinine": {
+            "BACE1": [
+                ("Tương tác π–Anion", "Asp32"),
+            ],
+        },
+    }
+
     controls = {
-        "BACE1": {"name": "Verubecestat", "dg": -8.5},
-        "AChE": {"name": "Donepezil", "dg": -7.9},
+        "BACE1": {
+            "name": "Verubecestat",
+            "dg": -8.5,
+            "interactions": [
+                ("Liên kết hydrogen thông thường", "Asp32, Gly230, Thr232"),
+            ],
+        },
+        "AChE": {
+            "name": "Donepezil",
+            "dg": -7.9,
+            "interactions": [
+                ("Liên kết hydrogen thông thường", "His287"),
+                ("Liên kết hydrogen C–H", "Ser293, Leu289, Tyr341"),
+                ("Tương tác π–π", "Trp286"),
+                ("Tương tác π–Alkyl", "Trp286"),
+            ],
+        },
     }
 
     tab_view, tab_compare = st.tabs(
-        ["🔍 Chi tiết tương tác 3D", "⚖️ So sánh đối chứng (Benchmarking)"]
+        [
+            "🔍 Chi tiết tương tác 3D",
+            "⚖️ So sánh đối chứng",
+        ]
     )
 
+    # =========================================================
+    # TAB 1: CHI TIẾT DOCKING
+    # =========================================================
     with tab_view:
         st.subheader("🖥️ Trình diễn tương tác phân tử")
         st.caption(
-            "Chọn mục tiêu và hợp chất để quan sát cách Alkaloid 'khóa' các"
-            " Enzyme gây bệnh Alzheimer."
+            "Khảo sát cấu trúc và các tương tác phân tử giữa Alkaloid "
+            "với hai enzyme mục tiêu AChE và BACE1."
         )
 
         target = st.radio(
-            "Chọn Enzyme mục tiêu:",
+            "Chọn enzyme mục tiêu:",
             ["BACE1 (Protein 4XXS)", "AChE (Protein 7D9O)"],
             horizontal=True,
         )
+
         p_key = "BACE1" if "BACE1" in target else "AChE"
         pdb_id = "4XXS" if p_key == "BACE1" else "7D9O"
 
-        selected = st.session_state.get("selected_compound", "Roemerine")
+        selected = st.session_state.get(
+            "selected_compound", "Roemerine"
+        )
+
         if selected not in alkaloid_db:
-            selected = list(alkaloid_db.keys())[0]
+            selected = "Roemerine"
 
         data = alkaloid_db[selected][p_key]
 
         c1, c2 = st.columns([1, 2.5])
+
+        # --- CỘT THÔNG TIN ---
         with c1:
             with st.container(border=True):
                 st.markdown(f"### 🧪 {selected}")
-                st.write(f"Đích đến: **{p_key}**")
+                st.write(f"Protein mục tiêu: **{p_key}**")
+
                 hl = st.toggle(
                     "Hiện Binding Site",
                     value=True,
-                    help="Làm nổi bật túi liên kết nơi Alkaloid tác động.",
+                    help="Làm nổi bật vùng gắn kết trên cấu trúc protein.",
                 )
 
                 st.divider()
-                st.markdown("**📊 Chỉ số năng lượng:**")
+                st.markdown("**📊 Kết quả Docking:**")
+
                 st.metric(
-                    "Năng lượng ΔG",
-                    f"{data['dg']} kcal/mol",
+                    "Năng lượng liên kết dự đoán (ΔG)",
+                    f"{data['dg']:.1f} kcal/mol",
                     help=(
-                        "Giá trị càng âm, liên kết càng bền vững và hiệu quả"
-                        " ức chế càng cao."
+                        "Giá trị Affinity do AutoDock Vina dự đoán. "
+                        "Giá trị càng âm thể hiện kết quả docking "
+                        "thuận lợi hơn trong cùng điều kiện mô phỏng."
                     ),
                 )
 
-                st.write(f"📍 **Acid amin chính:** `{data['amin']}`")
-                st.progress(
-                    data["stab"] / 100,
-                    text=f"Độ bền phức hợp: {data['stab']}%",
+                st.caption(
+                    "Đây là kết quả mô phỏng docking, không phải "
+                    "bằng chứng trực tiếp về khả năng ức chế enzyme."
                 )
 
-                if "Asp32" in data["amin"]:
-                    st.success(
-                        "🎯 **Cơ chế:** Khóa cặp Asp xúc tác, ngăn chặn hình"
-                        " thành mảng bám Amyloid."
-                    )
-                elif "Trp286" in data["amin"]:
-                    st.success(
-                        "🎯 **Cơ chế:** Tương tác tại vùng PAS, ngăn chặn sự"
-                        " tích tụ Acetylcholine."
+                st.divider()
+                st.markdown("**🔗 Các tương tác phân tử:**")
+
+                interactions = interaction_db.get(
+                    selected, {}
+                ).get(p_key, [])
+
+                if interactions:
+                    for interaction_type, residue in interactions:
+                        st.markdown(
+                            f"- **{interaction_type}:** `{residue}`"
+                        )
+                else:
+                    st.info(
+                        "Chưa có dữ liệu tương tác được xác nhận "
+                        "để hiển thị cho tổ hợp này."
                     )
 
+        # --- CỘT MÔ HÌNH 3D ---
         with c2:
             with st.container(border=True):
+                st.markdown("**🧬 Cấu trúc protein 3D**")
+
                 with st.spinner(
-                    "Đang kết nối thư viện PDB và kết xuất mô hình 3D..."
+                    "Đang tải cấu trúc protein từ thư viện PDB..."
                 ):
                     pdb_string = fetch_pdb(pdb_id)
+
                     if pdb_string:
                         showmol(
-                            render_3d_molecule(pdb_string, highlight_site=hl),
+                            render_3d_molecule(
+                                pdb_string,
+                                highlight_site=hl
+                            ),
                             height=500,
                             width=700,
                         )
+                    else:
+                        st.warning(
+                            "Không thể tải cấu trúc protein. "
+                            "Vui lòng kiểm tra kết nối mạng."
+                        )
+
                 st.caption(
-                    f"Mô hình cấu trúc tinh thể Protein {pdb_id} tương tác với"
-                    f" {selected}"
+                    f"Cấu trúc protein {pdb_id} "
+                    f"({p_key}) được sử dụng trong nghiên cứu."
                 )
 
+        st.info(
+            "Lưu ý: Các kiểu tương tác được liệt kê dựa trên kết quả "
+            "phân tích cấu trúc phân tử. Không suy rộng tương tác "
+            "cho những tổ hợp chưa được xác nhận."
+        )
+
+    # =========================================================
+    # TAB 2: SO SÁNH VỚI CHẤT ĐỐI CHỨNG
+    # =========================================================
     with tab_compare:
-        st.subheader("⚖️ Đối chiếu hiệu quả với thuốc chuẩn")
+        st.subheader("⚖️ So sánh với chất đối chứng")
+
         st.write(
-            "So sánh năng lượng liên kết của Alkaloid tự nhiên với các thuốc"
-            " điều trị hiện hành."
+            "Đối chiếu năng lượng liên kết dự đoán của Alkaloid "
+            "với chất đối chứng tương ứng trên cùng protein mục tiêu."
         )
 
         comp_p = st.radio(
-            "Protein đối chứng:", ["BACE1", "AChE"], horizontal=True, key="comp_p"
+            "Protein đối chứng:",
+            ["BACE1", "AChE"],
+            horizontal=True,
+            key="comp_p",
         )
+
         control_data = controls[comp_p]
 
         with st.container(border=True):
             selected_comp = st.selectbox(
-                "Chọn Alkaloid để đối chứng:",
+                "Chọn Alkaloid để so sánh:",
                 list(alkaloid_db.keys()),
                 index=(
                     list(alkaloid_db.keys()).index(selected)
@@ -422,27 +514,47 @@ elif page == "2. Mô phỏng Docking 3D":
             user_dg = alkaloid_db[selected_comp][comp_p]["dg"]
 
             col1, col2 = st.columns(2)
-            col1.metric(f"Alkaloid: {selected_comp}", f"{user_dg} kcal/mol")
+
+            col1.metric(
+                f"Alkaloid: {selected_comp}",
+                f"{user_dg:.1f} kcal/mol",
+            )
+
             col2.metric(
-                f"Thuốc: {control_data['name']}",
-                f"{control_data['dg']} kcal/mol",
-                delta=round(user_dg - control_data["dg"], 2),
-                delta_color="inverse",
+                f"Chất đối chứng: {control_data['name']}",
+                f"{control_data['dg']:.1f} kcal/mol",
             )
 
             if user_dg < control_data["dg"]:
                 st.success(
-                    f"💡 **Phân tích:** {selected_comp} có năng lượng tự do"
-                    " thấp hơn, cho thấy ái lực liên kết mạnh hơn thuốc"
-                    f" {control_data['name']}."
+                    f"{selected_comp} có giá trị ΔG dự đoán âm hơn "
+                    f"{control_data['name']} trong kết quả docking."
+                )
+            elif user_dg > control_data["dg"]:
+                st.warning(
+                    f"{selected_comp} có giá trị ΔG dự đoán kém thuận lợi "
+                    f"hơn {control_data['name']} trong kết quả docking."
+                )
+            else:
+                st.info(
+                    "Hai hợp chất có giá trị ΔG dự đoán bằng nhau."
                 )
 
-        st.markdown("#### Đồ thị so sánh ái lực (Affinity Comparison)")
+            st.caption(
+                "So sánh này chỉ phản ánh kết quả docking trong điều kiện "
+                "mô phỏng, không khẳng định hiệu quả điều trị hoặc "
+                "khả năng ức chế enzyme trên thực nghiệm."
+            )
 
-        # --- ĐOẠN ĐÃ ĐƯỢC CẬP NHẬT THEO YÊU CẦU THIẾT KẾ ---
+        # --- ĐỒ THỊ SO SÁNH ---
+        st.markdown("#### 📊 So sánh năng lượng liên kết")
+
         chart_data = pd.DataFrame({
-            "Hợp chất": [control_data["name"], selected_comp],
-            "Năng lượng (kcal/mol)": [
+            "Hợp chất": [
+                control_data["name"],
+                selected_comp,
+            ],
+            "Năng lượng liên kết (kcal/mol)": [
                 abs(control_data["dg"]),
                 abs(user_dg),
             ],
@@ -453,31 +565,46 @@ elif page == "2. Mô phỏng Docking 3D":
         fig = px.bar(
             chart_data,
             x="Hợp chất",
-            y="Năng lượng (kcal/mol)",
-            text="Năng lượng (kcal/mol)",
+            y="Năng lượng liên kết (kcal/mol)",
+            text="Năng lượng liên kết (kcal/mol)",
             color="Hợp chất",
-            color_discrete_sequence=["#1f77b4", "#0066cc"],
+            color_discrete_sequence=[
+                "#1f77b4",
+                "#00A6A6",
+            ],
         )
 
-        # Định dạng trục X viết ngang (tickangle=0)
-        fig.update_xaxes(title_text="", tickangle=0)
-        fig.update_yaxes(title_text="Giá trị tuyệt đối |ΔG|")
+        fig.update_xaxes(
+            title_text="",
+            tickangle=0,
+        )
+
+        fig.update_yaxes(
+            title_text="Giá trị tuyệt đối |ΔG| (kcal/mol)"
+        )
+
+        fig.update_traces(
+            texttemplate="%{text:.1f}",
+            textposition="outside",
+        )
+
         fig.update_layout(
             showlegend=False,
             height=380,
-            margin=dict(l=20, r=20, t=20, b=20),
+            margin=dict(l=20, r=20, t=30, b=20),
         )
 
-        st.plotly_chart(fig, use_container_width=True)
-
-        # Dòng lưu ý tô đậm và màu đỏ
-        st.markdown(
-            "<p style='color: red; font-weight: bold; margin-top: -10px;'>"
-            "Lưu ý: Giá trị trị tuyệt đối càng cao thể hiện khả năng gắn kết"
-            " càng tốt."
-            "</p>",
-            unsafe_allow_html=True,
+        st.plotly_chart(
+            fig,
+            use_container_width=True,
         )
+
+        st.caption(
+            "Biểu đồ thể hiện giá trị tuyệt đối |ΔG| để thuận tiện "
+            "quan sát. Giá trị ΔG gốc càng âm thường cho thấy "
+            "kết quả docking thuận lợi hơn trong cùng điều kiện mô phỏng."
+        )
+
 # --- MODULE 3: PHÂN TÍCH & XUẤT BÁO CÁO ---
 if page == "3. Phân tích & Xuất báo cáo":
     st.title("📊 Phân tích Kết quả & Xuất báo cáo")
