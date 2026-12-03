@@ -2023,7 +2023,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
     except Exception as e:
         st.error(
             f"❌ Có lỗi trong Module 5: {e}. "
-            "Hãy kiểm tra thông số HSP, bảng dung môi và tỷ lệ phối trộn.
+            "Hãy kiểm tra thông số HSP, bảng dung môi và tỷ lệ phối trộn.)
   
 # --- MODULE 6: ĐỘNG HỌC CHIẾT TÁCH ---
 elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"]:
