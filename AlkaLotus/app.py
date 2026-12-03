@@ -1,13 +1,12 @@
 import streamlit as st
 import pandas as pd
-import joblib
 import numpy as np
 import time
 import os
 import plotly.express as px
 from stmol import showmol
 from data import get_database
-from utils import fetch_pdb, render_3d_molecule, check_lipinski, create_admet_radar, classify_potential
+from utils import fetch_pdb, render_3d_molecule, create_admet_radar
 from scipy.optimize import minimize
 
  #1. CẤU HÌNH TRANG.
@@ -92,7 +91,6 @@ st.divider()
 
 # --- 4. KHỞI TẠO DỮ LIỆU ---
 try:
-    from data import get_database
     df = get_database()
 except ImportError:
     # Backup nếu không tìm thấy file data.py (Dành cho chạy test)
@@ -180,30 +178,38 @@ if page == "1. Thư viện Alkaloid":
     if 'MW' in df.columns:
         df = df.rename(columns={'MW': 'Molecular Weight'})
     
+    if df.empty:
+        st.warning("Thư viện Alkaloid hiện chưa có dữ liệu để hiển thị.")
+        st.stop()
+
     # --- HƯỚNG DẪN VỀ QUY TẮC LIPINSKI ---
     st.subheader("🔍 Bộ lọc sàng lọc thuốc thông minh")
     with st.expander("❓ Quy tắc Lipinski (Rule of 5) là gì?", expanded=False):
         st.write("""
         Đây là quy tắc vàng trong hóa dược để đánh giá một hợp chất có khả năng hấp thụ tốt khi dùng đường uống hay không:
-        - **MW < 500:** Kích thước vừa phải để dễ di chuyển qua màng tế bào.
-        - **LogP < 5:** Độ tan trong dầu phù hợp để thấm qua màng chất béo.
-        - **HBD < 5 & HBA < 10:** Giới hạn liên kết Hydro để phân tử không quá cồng kềnh khi liên kết với nước.
+        - **MW ≤ 500:** Ngưỡng khối lượng phân tử theo quy tắc Lipinski.
+        - **LogP ≤ 5:** Ngưỡng hệ số phân bố dầu/nước.
+        - **HBD ≤ 5 và HBA ≤ 10:** Ngưỡng số nhóm cho và nhận liên kết hydro.
         """)
 
     # --- KHU VỰC BỘ LỌC ---
     with st.container(border=True):
         c1, c2, c3, c4 = st.columns(4)
-        mw_f = c1.checkbox("MW < 500", value=True, help="Lọc các phân tử nhỏ gọn")
-        lp_f = c2.checkbox("LogP < 5", value=True, help="Lọc các chất có độ tan dầu lý tưởng")
-        hbd_f = c3.checkbox("H-Donor < 5", value=True)
-        hba_f = c4.checkbox("H-Acceptor < 10", value=True)
+        mw_f = c1.checkbox("MW ≤ 500", value=True, help="Lọc theo ngưỡng khối lượng phân tử Lipinski")
+        lp_f = c2.checkbox("LogP ≤ 5", value=True, help="Lọc theo ngưỡng LogP Lipinski")
+        hbd_f = c3.checkbox("H-Donor ≤ 5", value=True)
+        hba_f = c4.checkbox("H-Acceptor ≤ 10", value=True)
     
     filtered_df = df.copy()
     
-    if mw_f: filtered_df = filtered_df[filtered_df['Molecular Weight'] < 500]
-    if lp_f: filtered_df = filtered_df[filtered_df['LogP'] < 5]
-    if hbd_f: filtered_df = filtered_df[filtered_df['HBD'] < 5]
-    if hba_f: filtered_df = filtered_df[filtered_df['HBA'] < 10]
+    if mw_f:
+        filtered_df = filtered_df[filtered_df['Molecular Weight'] <= 500]
+    if lp_f:
+        filtered_df = filtered_df[filtered_df['LogP'] <= 5]
+    if hbd_f:
+        filtered_df = filtered_df[filtered_df['HBD'] <= 5]
+    if hba_f:
+        filtered_df = filtered_df[filtered_df['HBA'] <= 10]
     
     st.dataframe(
         filtered_df[['Name', 'Formula', 'Molecular Weight', 'LogP', 'HBD', 'HBA']], 
@@ -219,22 +225,48 @@ if page == "1. Thư viện Alkaloid":
     st.markdown("### 🌡️ Phân tích Ái lực liên kết (Binding Affinity)")
     st.caption("🔍 **Hướng dẫn:** Biểu đồ này so sánh khả năng ức chế của các chất lên 2 đích đến Alzheimer (AChE và BACE1).")
     
-    if not filtered_df.empty:
-        heatmap_data = filtered_df[['Name', 'dG_BACE1', 'dG_AChE']].set_index('Name')
-        
+    affinity_columns = ["dG_BACE1", "dG_AChE"]
+    missing_affinity = [
+        column for column in affinity_columns
+        if column not in filtered_df.columns
+    ]
+
+    if filtered_df.empty:
+        st.warning(
+            "Không có hợp chất nào thỏa mãn bộ lọc hiện tại. "
+            "Hãy nới lỏng các điều kiện Lipinski."
+        )
+    elif missing_affinity:
+        st.info(
+            "Bộ dữ liệu hiện tại chưa có đủ cột năng lượng liên kết "
+            "để tạo heatmap: " + ", ".join(missing_affinity) + "."
+        )
+    else:
+        heatmap_data = filtered_df[
+            ["Name"] + affinity_columns
+        ].set_index("Name")
+
         fig_heat = px.imshow(
-            heatmap_data.T, 
-            labels=dict(x="HỢP CHẤT", y="MỤC TIÊU", color="ΔG (kcal/mol)"),
-            color_continuous_scale='RdPu_r', 
-            text_auto=True, 
+            heatmap_data.T,
+            labels=dict(
+                x="HỢP CHẤT",
+                y="MỤC TIÊU",
+                color="ΔG (kcal/mol)"
+            ),
+            color_continuous_scale="RdPu_r",
+            text_auto=True,
             aspect="auto"
         )
-        
-        fig_heat.update_layout(height=350, margin=dict(l=20, r=20, t=20, b=20))
+
+        fig_heat.update_layout(
+            height=350,
+            margin=dict(l=20, r=20, t=20, b=20)
+        )
         st.plotly_chart(fig_heat, use_container_width=True)
-        st.info("💡 **Các chất có số âm lớn (màu hồng đậm) đó là những ứng viên có tiềm năng ức chế enzyme cao nhất.")
-    else:
-        st.warning("⚠️ Không có hợp chất nào thỏa mãn bộ lọc hiện tại. Hãy nới lỏng các điều kiện Lipinski.")
+        st.info(
+            "Các giá trị ΔG âm hơn thể hiện kết quả docking thuận lợi hơn "
+            "trong cùng điều kiện mô phỏng; không tự xác nhận khả năng ức chế enzyme."
+        )
 
     st.divider()
 
@@ -366,9 +398,7 @@ elif page == "2. Mô phỏng Docking 3D":
         ]
     )
 
-    # =========================================================
     # TAB 1: CHI TIẾT DOCKING
-    # =========================================================
     with tab_view:
         st.subheader("🖥️ Trình diễn tương tác phân tử")
         st.caption(
@@ -480,9 +510,7 @@ elif page == "2. Mô phỏng Docking 3D":
             "cho những tổ hợp chưa được xác nhận."
         )
 
-    # =========================================================
     # TAB 2: SO SÁNH VỚI CHẤT ĐỐI CHỨNG
-    # =========================================================
     with tab_compare:
         st.subheader("⚖️ So sánh với chất đối chứng")
 
@@ -611,9 +639,7 @@ if page == "3. Phân tích & Xuất báo cáo":
 
     st.title("📊 Phân tích kết quả & Xuất báo cáo")
 
-    # =========================================================
     # HÀM HỖ TRỢ
-    # =========================================================
     def get_value(row, columns, default=None):
         """Lấy dữ liệu từ cột đầu tiên tồn tại trong DataFrame."""
         for col in columns:
@@ -655,9 +681,7 @@ if page == "3. Phân tích & Xuất báo cáo":
         violations = len([x for x in criteria if not x])
         return violations, len(criteria)
 
-    # =========================================================
     # SIDEBAR
-    # =========================================================
     with st.sidebar:
         st.header("📋 Hướng dẫn Module 3")
         st.info("""
@@ -673,9 +697,7 @@ if page == "3. Phân tích & Xuất báo cáo":
         **4. Xuất báo cáo:** Tải kết quả phân tích dưới dạng file TXT.
         """)
 
-    # =========================================================
     # CHỌN HỢP CHẤT
-    # =========================================================
     if df.empty:
         st.warning("Thư viện Alkaloid hiện chưa có dữ liệu.")
         st.stop()
@@ -701,9 +723,7 @@ if page == "3. Phân tích & Xuất báo cáo":
         df["Name"] == selected_name
     ].iloc[0]
 
-    # =========================================================
     # TRÍCH XUẤT THÔNG SỐ
-    # =========================================================
     compound_name = selected_data["Name"]
     formula = get_value(selected_data, ["Formula"])
 
@@ -752,9 +772,7 @@ if page == "3. Phân tích & Xuất báo cáo":
         ["Hepatotoxicity", "Liver_Toxicity"]
     )
 
-    # =========================================================
     # ĐÁNH GIÁ LIPINSKI
-    # =========================================================
     violations, available_criteria = lipinski_check(
         mw, logp, hbd, hba
     )
@@ -762,25 +780,18 @@ if page == "3. Phân tích & Xuất báo cáo":
     if violations is None:
         lipinski_text = "Chưa đủ dữ liệu để đánh giá"
     elif available_criteria == 4:
-        if violations == 0:
-            lipinski_text = "Không vi phạm quy tắc Lipinski"
-        elif violations <= 1:
-            lipinski_text = (
-                f"Có {violations} tiêu chí vi phạm"
-            )
-        else:
-            lipinski_text = (
-                f"Có {violations} tiêu chí vi phạm"
-            )
+        lipinski_text = (
+            "Không vi phạm quy tắc Lipinski"
+            if violations == 0
+            else f"Có {violations} tiêu chí vi phạm"
+        )
     else:
         lipinski_text = (
             f"Có {violations} vi phạm trên "
             f"{available_criteria} tiêu chí có dữ liệu"
         )
 
-    # =========================================================
     # THÔNG TIN HỢP CHẤT
-    # =========================================================
     st.subheader(f"🧪 Thông tin hợp chất: {compound_name}")
 
     with st.container(border=True):
@@ -822,9 +833,7 @@ if page == "3. Phân tích & Xuất báo cáo":
             "không phải bằng chứng xác nhận hiệu quả hoặc độ an toàn."
         )
 
-    # =========================================================
     # KẾT QUẢ DOCKING VÀ ADMET
-    # =========================================================
     col_left, col_right = st.columns([1, 1])
 
     with col_left:
@@ -890,15 +899,13 @@ if page == "3. Phân tích & Xuất báo cáo":
                     "hoặc thông số đầu vào."
                 )
 
-    # =========================================================
     # BẢNG ADMET
-    # =========================================================
     st.markdown("---")
     st.subheader("🧬 Các thông số ADMET dự đoán")
 
     admet_rows = [
         ("Hấp thu qua ruột (HIA)", hia),
-        ("Khả năng qua hàng rào máu não (log BB)", bbb_logbb),
+        ("Khả năng qua hàng rào máu não (log BB hoặc phân loại)", bbb_logbb if bbb_logbb is not None else bbb_prediction),
         ("Độc tính AMES", ames),
         ("Mẫn cảm da", skin),
         ("Độc tính gan", hepatotoxicity),
@@ -932,9 +939,7 @@ if page == "3. Phân tích & Xuất báo cáo":
         "không phải kết quả thử nghiệm độc tính hoặc dược động học."
     )
 
-    # =========================================================
     # XUẤT BÁO CÁO
-    # =========================================================
     st.markdown("---")
     st.header("📄 Xuất báo cáo phân tích")
 
@@ -1142,35 +1147,80 @@ elif page in ["4. Phân tích cấu trúc", "4. Phân tích Cấu trúc & Tươn
     if add_submitted:
         accepted = []
         errors = []
+
+        reserved_names = {
+            item["Hợp chất"].casefold()
+            for item in default_compounds
+        }
+        reserved_names.update({"donepezil", "verubecestat"})
+        submitted_names = set()
+
+        existing_custom = st.session_state["m4_custom_compounds_direct_v5"]
+
         for idx, row in enumerate(new_rows, start=1):
             name = str(row["Hợp chất"] or "").strip()
             smiles = str(row["SMILES"] or "").strip()
             cid = str(row["PubChem CID"] or "").strip()
+
             if not name and not smiles:
                 continue
+
             if not name or not smiles:
                 errors.append(f"Dòng {idx}: cần nhập cả tên và SMILES.")
                 continue
+
+            name_key = name.casefold()
+
+            if name_key in reserved_names:
+                errors.append(
+                    f"{name}: tên đã được dùng trong thư viện mẫu "
+                    "hoặc dành riêng cho thuốc đối chứng."
+                )
+                continue
+
+            if name_key in submitted_names:
+                errors.append(
+                    f"{name}: tên bị lặp trong cùng lần nhập."
+                )
+                continue
+
             mol = Chem.MolFromSmiles(smiles)
             if mol is None:
-                errors.append(f"{name}: SMILES không hợp lệ, vui lòng kiểm tra lại.")
+                errors.append(
+                    f"{name}: SMILES không hợp lệ, vui lòng kiểm tra lại."
+                )
                 continue
+
+            submitted_names.add(name_key)
             accepted.append({
                 "Hợp chất": name,
                 "PubChem CID": cid,
-                "SMILES": Chem.MolToSmiles(mol, canonical=True, isomericSmiles=True),
+                "SMILES": Chem.MolToSmiles(
+                    mol,
+                    canonical=True,
+                    isomericSmiles=True
+                ),
             })
-        if errors:
-            for err in errors:
-                st.error(err)
+
+        for err in errors:
+            st.error(err)
+
         if accepted:
-            existing = st.session_state["m4_custom_compounds_direct_v5"]
+            existing = existing_custom.copy()
+
             for item in accepted:
-                # Nếu trùng tên, thay cấu trúc cũ bằng cấu trúc vừa nhập.
-                existing = [x for x in existing if x["Hợp chất"].casefold() != item["Hợp chất"].casefold()]
+                # Nếu trùng tên hợp chất tự nhập trước đó, cập nhật cấu trúc.
+                existing = [
+                    x for x in existing
+                    if x["Hợp chất"].casefold()
+                    != item["Hợp chất"].casefold()
+                ]
                 existing.append(item)
+
             st.session_state["m4_custom_compounds_direct_v5"] = existing
-            st.success(f"Đã thêm/cập nhật {len(accepted)} hợp chất hợp lệ.")
+            st.success(
+                f"Đã thêm/cập nhật {len(accepted)} hợp chất hợp lệ."
+            )
 
     custom_compounds = st.session_state.get("m4_custom_compounds_direct_v5", [])
     if custom_compounds:
@@ -1397,9 +1447,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                 "độ nhớt, khuếch tán hoặc nền nguyên liệu."
             )
 
-        # ---------------------------------------------------------
         # 1. THƯ VIỆN DUNG MÔI
-        # ---------------------------------------------------------
         solvent_defaults = pd.DataFrame([
             {"Dung môi": "Nước (Water)", "δD": 15.5, "δP": 16.0, "δH": 42.3},
             {"Dung môi": "Ethanol", "δD": 15.8, "δP": 8.8, "δH": 19.4},
@@ -1501,9 +1549,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                 "Ba thông số không được đồng thời bằng 0."
             )
 
-        # ---------------------------------------------------------
         # 2. CHỈNH SỬA THƯ VIỆN DUNG MÔI
-        # ---------------------------------------------------------
         st.subheader("2. Thư viện dung môi")
 
         st.caption(
@@ -1542,10 +1588,15 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                 solvent_df[col], errors="coerce"
             )
 
+        hsp_columns = ["δD", "δP", "δH"]
+        hsp_values = solvent_df[hsp_columns].to_numpy(dtype=float)
+
         valid_rows = (
             (solvent_df["Dung môi"] != "")
-            & solvent_df[["δD", "δP", "δH"]].notna().all(axis=1)
-            & (solvent_df[["δD", "δP", "δH"]] >= 0).all(axis=1)
+            & solvent_df[hsp_columns].notna().all(axis=1)
+            & np.isfinite(hsp_values).all(axis=1)
+            & (solvent_df[hsp_columns] >= 0).all(axis=1)
+            & (solvent_df[hsp_columns] > 0).any(axis=1)
         )
 
         solvent_df = (
@@ -1554,9 +1605,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
             .reset_index(drop=True)
         )
 
-        # ---------------------------------------------------------
         # 3. CHỌN DUNG MÔI VÀ TÍNH TỶ LỆ
-        # ---------------------------------------------------------
         st.subheader("3. Chọn dung môi và xác định tỷ lệ phối trộn")
 
         if solvent_df.empty:
@@ -1728,9 +1777,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                             "Tổng tỷ lệ phải lớn hơn 0%."
                         )
 
-                # -------------------------------------------------
                 # 4. TÍNH TOÁN VÀ HIỂN THỊ KẾT QUẢ
-                # -------------------------------------------------
                 if optimization_ok and weights_array is not None:
                     mix_hsp = np.dot(weights_array, solvent_matrix)
                     diff_hsp = mix_hsp - target_vec
@@ -1795,9 +1842,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                         f"δH = {mix_hsp[2]:.2f} MPa½."
                     )
 
-                    # ---------------------------------------------
                     # 5. PHÂN TÍCH ĐÓNG GÓP CỦA CÁC THÀNH PHẦN HSP
-                    # ---------------------------------------------
                     contribution = np.array([
                         4.0 * diff_hsp[0] ** 2,
                         diff_hsp[1] ** 2,
@@ -1818,9 +1863,19 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                         "δH – Thành phần liên kết hydro"
                     ]
 
-                    dominant_idx = int(np.argmax(contribution))
-                    dominant_label = contribution_labels[dominant_idx]
-                    dominant_pct = float(contribution_pct[dominant_idx])
+                    if contribution_sum > 1e-12:
+                        dominant_idx = int(np.argmax(contribution))
+                        dominant_label = contribution_labels[dominant_idx]
+                        dominant_pct = float(contribution_pct[dominant_idx])
+                        contribution_text = (
+                            f"Thành phần đóng góp lớn nhất vào bình phương khoảng cách "
+                            f"là {dominant_label} ({dominant_pct:.1f}%)."
+                        )
+                    else:
+                        contribution_text = (
+                            "Khoảng cách gần bằng 0 theo độ chính xác số học; "
+                            "không có thành phần sai khác nào chiếm ưu thế."
+                        )
 
                     # So sánh với dung môi đơn tốt nhất trong nhóm đã chọn
                     pure_diffs = solvent_matrix - target_vec
@@ -1864,8 +1919,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                         (
                             f"Khoảng cách Hansen của hỗn hợp là "
                             f"Ra = {ra_value:.3f} MPa½. "
-                            f"Thành phần đóng góp lớn nhất vào bình phương khoảng cách "
-                            f"là {dominant_label} ({dominant_pct:.1f}%)."
+                            f"{contribution_text}"
                         )
                     ]
 
@@ -1904,9 +1958,7 @@ elif page in ["5. Tối ưu dung môi", "5. Tối ưu Dung môi"]:
                     st.subheader("5. Phân tích kết quả tính toán")
                     st.info("\n\n".join(analysis_lines))
 
-                    # ---------------------------------------------
                     # 6. TRỰC QUAN HÓA
-                    # ---------------------------------------------
                     st.subheader("6. Trực quan hóa không gian Hansen")
 
                     chart_left, chart_right = st.columns([1, 1.2])
@@ -2085,7 +2137,7 @@ elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"
             )
 
             st.markdown(
-                """
+                r"""
                 **Ý nghĩa tham số:**
                 - \(q_t\): dung lượng tại thời điểm t (mg/g).
                 - \(q_e\): dung lượng cân bằng giả định (mg/g).
@@ -2103,9 +2155,7 @@ elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"
 
         st.divider()
 
-        # -----------------------------------------------------
         # 1. THIẾT LẬP THAM SỐ
-        # -----------------------------------------------------
         st.subheader("1. Thiết lập tham số mô phỏng")
 
         st.caption(
@@ -2188,9 +2238,7 @@ elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"
                 "không đại diện cho hiệu suất chiết thực tế."
             )
 
-        # -----------------------------------------------------
         # 2. TÍNH TOÁN MÔ HÌNH
-        # -----------------------------------------------------
         if not str(target_name).strip():
             st.error("Hãy nhập tên hợp chất mục tiêu.")
 
@@ -2244,9 +2292,7 @@ elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"
             theoretical_mass_mg = qt * sample_mass
             theoretical_mass_g = theoretical_mass_mg / 1000.0
 
-            # -------------------------------------------------
             # 3. DASHBOARD
-            # -------------------------------------------------
             st.subheader(
                 f"2. Kết quả mô phỏng: {target_name}"
             )
@@ -2279,9 +2325,7 @@ elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"
                 "không phải thời gian chiết tối ưu đã được xác nhận."
             )
 
-            # -------------------------------------------------
             # 4. BIỂU ĐỒ ĐỘNG HỌC
-            # -------------------------------------------------
             st.subheader("3. Đồ thị dung lượng và vận tốc theo thời gian")
 
             fig = make_subplots(
@@ -2337,8 +2381,7 @@ elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"
             fig.add_hline(
                 y=qe,
                 line_dash="solid",
-                annotation_text=f"qₑ giả định = {qe:.2f} mg/g",
-                secondary_y=False
+                annotation_text=f"qₑ giả định = {qe:.2f} mg/g"
             )
 
             fig.update_layout(
@@ -2365,9 +2408,7 @@ elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"
 
             st.plotly_chart(fig, use_container_width=True)
 
-            # -------------------------------------------------
             # 5. PHÂN TÍCH KẾT QUẢ
-            # -------------------------------------------------
             st.subheader("4. Phân tích xu hướng mô phỏng")
 
             time_diff_80_95 = t_95 - t_80
@@ -2397,9 +2438,7 @@ elif page in ["6. Động học chiết tách", "6. Động học Chiết tách"
                 """
             )
 
-            # -------------------------------------------------
             # 6. BẢNG DỮ LIỆU MÔ PHỎNG
-            # -------------------------------------------------
             st.subheader("5. Bảng dữ liệu mô phỏng")
 
             notes = []
@@ -2551,9 +2590,7 @@ elif page in [
                 "để minh họa bài toán tối ưu, không phải định mức thiết bị đã được đo."
             )
 
-        # -----------------------------------------------------
         # 1. NHẬP THÔNG SỐ
-        # -----------------------------------------------------
         st.subheader("1. Thiết lập thông số đầu vào")
 
         col_in1, col_in2, col_in3 = st.columns(3)
@@ -2648,9 +2685,7 @@ elif page in [
 
         st.divider()
 
-        # -----------------------------------------------------
         # 2. KIỂM TRA DỮ LIỆU ĐẦU VÀO
-        # -----------------------------------------------------
         st.subheader("2. Kiểm tra tính khả thi của mô hình")
 
         eta_decimal = recovery_eff_pct / 100.0
@@ -2700,9 +2735,7 @@ elif page in [
                 "sản lượng của mô hình."
             )
 
-        # -----------------------------------------------------
         # 3. CHẠY TỐI ƯU SLSQP
-        # -----------------------------------------------------
         st.subheader("3. Tối ưu hóa chi phí bằng SLSQP")
 
         st.caption(
@@ -2742,10 +2775,12 @@ elif page in [
 
                 def production_constraint(x):
                     m, v = x
+                    # Chuẩn hóa ràng buộc theo sản lượng mục tiêu để
+                    # cải thiện điều kiện số khi SLSQP tìm nghiệm.
                     return (
                         m * k_content * eta_decimal
                         - target_yield_mg
-                    )
+                    ) / target_yield_mg
 
                 constraints = [
                     {
@@ -2781,7 +2816,20 @@ elif page in [
                     }
                 )
 
-                if result.success and np.all(np.isfinite(result.x)):
+                result_is_finite = np.all(np.isfinite(result.x))
+                result_within_bounds = (
+                    result_is_finite
+                    and all(
+                        lower - 1e-7 <= value <= upper + 1e-7
+                        for value, (lower, upper) in zip(result.x, bounds)
+                    )
+                )
+                result_is_feasible = (
+                    result_within_bounds
+                    and production_constraint(result.x) >= -1e-6
+                )
+
+                if result.success and result_is_feasible:
 
                     opt_m, opt_v = result.x
 
@@ -2810,9 +2858,7 @@ elif page in [
                         "không phải bằng chứng về chi phí tối thiểu trong sản xuất thực tế."
                     )
 
-                    # -----------------------------------------
                     # 4. DASHBOARD KẾT QUẢ
-                    # -----------------------------------------
                     st.subheader("4. Kết quả tối ưu hóa trong mô hình")
 
                     m1, m2, m3, m4 = st.columns(4)
@@ -2842,9 +2888,7 @@ elif page in [
                         f"{est_output_mg:,.2f} mg."
                     )
 
-                    # -----------------------------------------
                     # 5. CƠ CẤU CHI PHÍ
-                    # -----------------------------------------
                     st.subheader("5. Phân tích cấu thành chi phí")
 
                     cost_total_check = (
@@ -2922,9 +2966,7 @@ elif page in [
                             use_container_width=True
                         )
 
-                    # -----------------------------------------
                     # 6. CONTOUR CHI PHÍ
-                    # -----------------------------------------
                     with col_chart2:
 
                         m_grid = np.linspace(
@@ -3001,9 +3043,7 @@ elif page in [
                             use_container_width=True
                         )
 
-                    # -----------------------------------------
                     # 7. PHÂN TÍCH ĐỘ NHẠY
-                    # -----------------------------------------
                     st.subheader("6. Phân tích độ nhạy chi phí")
 
                     # Giữ nguyên cấu hình tối ưu, chỉ thay đổi đơn giá
@@ -3094,9 +3134,7 @@ elif page in [
                         """
                     )
 
-                    # -----------------------------------------
                     # 8. GIẢI THÍCH GIỚI HẠN MÔ HÌNH
-                    # -----------------------------------------
                     st.subheader("7. Giới hạn và diễn giải nghiệm")
 
                     st.warning(
@@ -3120,9 +3158,7 @@ elif page in [
                         """
                     )
 
-                    # -----------------------------------------
                     # 9. BẢNG TỔNG HỢP
-                    # -----------------------------------------
                     with st.expander(
                         "📋 Xem bảng tổng hợp chi phí",
                         expanded=False
@@ -3180,8 +3216,9 @@ elif page in [
 
                 else:
                     st.error(
-                        "SLSQP chưa hội tụ thành công. "
-                        "Hãy kiểm tra lại giới hạn biến và thông số đầu vào. "
+                        "Không thể sử dụng nghiệm tối ưu: thuật toán chưa hội tụ "
+                        "hoặc nghiệm không thỏa mãn đầy đủ giới hạn biến và ràng buộc "
+                        "sản lượng của mô hình. "
                         f"Thông báo thuật toán: {result.message}"
                     )
 
