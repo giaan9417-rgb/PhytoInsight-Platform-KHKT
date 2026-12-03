@@ -3186,7 +3186,7 @@ elif page in [
                     )
 
     except Exception as e:
-    st.error(
-        f"❌ Có lỗi trong Module 7: {e}. "
-        "Hãy kiểm tra thông số đầu vào và cấu hình tối ưu hóa."
-    )
+        st.error(
+            f"❌ Có lỗi trong Module 7: {e}. "
+            "Hãy kiểm tra thông số đầu vào và cấu hình tối ưu hóa."
+        )
