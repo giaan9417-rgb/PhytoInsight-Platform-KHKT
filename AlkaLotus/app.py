@@ -605,106 +605,433 @@ elif page == "2. Mô phỏng Docking 3D":
             "kết quả docking thuận lợi hơn trong cùng điều kiện mô phỏng."
         )
 
+
 # --- MODULE 3: PHÂN TÍCH & XUẤT BÁO CÁO ---
 if page == "3. Phân tích & Xuất báo cáo":
-    st.title("📊 Phân tích Kết quả & Xuất báo cáo")
-    
+
+    st.title("📊 Phân tích kết quả & Xuất báo cáo")
+
+    # =========================================================
+    # HÀM HỖ TRỢ
+    # =========================================================
+    def get_value(row, columns, default=None):
+        """Lấy dữ liệu từ cột đầu tiên tồn tại trong DataFrame."""
+        for col in columns:
+            if col in row.index:
+                value = row[col]
+                if pd.notna(value):
+                    return value
+        return default
+
+    def format_value(value, unit=""):
+        if value is None:
+            return "Chưa có dữ liệu"
+        try:
+            if pd.isna(value):
+                return "Chưa có dữ liệu"
+        except (TypeError, ValueError):
+            pass
+        return f"{value}{unit}"
+
+    def lipinski_check(mw, logp, hbd, hba):
+        """Đánh giá theo 4 tiêu chí Lipinski."""
+        criteria = []
+
+        if mw is not None:
+            criteria.append(mw <= 500)
+
+        if logp is not None:
+            criteria.append(logp <= 5)
+
+        if hbd is not None:
+            criteria.append(hbd <= 5)
+
+        if hba is not None:
+            criteria.append(hba <= 10)
+
+        if not criteria:
+            return None, None
+
+        violations = len([x for x in criteria if not x])
+        return violations, len(criteria)
+
+    # =========================================================
+    # SIDEBAR
+    # =========================================================
     with st.sidebar:
         st.header("📋 Hướng dẫn Module 3")
         st.info("""
-        **1. Kiểm tra dược tính:** Xem các chỉ số MW, LogP để đối chiếu với quy tắc Lipinski.
-        **2. Đọc Radar Chart:** Các đỉnh càng chạm rìa ngoài thì dược tính tại điểm đó càng mạnh.
-        **3. Xuất báo cáo:** Nhấn nút Tải để lưu kết quả nghiên cứu dưới dạng file .txt.
+        **1. Thông tin phân tử:** Tra cứu công thức và các thông số
+        hóa lý của hợp chất.
+
+        **2. Kết quả Docking:** Đối chiếu năng lượng liên kết
+        dự đoán với chất đối chứng.
+
+        **3. Hồ sơ ADMET:** Quan sát các chỉ số hấp thu,
+        phân bố và độc tính dự đoán nếu có dữ liệu.
+
+        **4. Xuất báo cáo:** Tải kết quả phân tích dưới dạng file TXT.
         """)
 
-    if 'selected_compound' not in st.session_state:
-        st.session_state.selected_compound = df['Name'].iloc[0]
-        
-    selected_data = df[df['Name'] == st.session_state.selected_compound].iloc[0]
-    
-    st.subheader(f"Thông tin chi tiết hợp chất: {selected_data['Name']}")
-    st.markdown('<div class="card">', unsafe_allow_html=True)
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Công thức hóa học", selected_data['Formula'])
-    c2.metric("Khối lượng (MW)", f"{selected_data['MW']} Da")
-    c3.metric("Độ ưa dầu (LogP)", selected_data['LogP'])
-    st.write("---")
-    st.metric("Đánh giá Drug-likeness", classify_potential(selected_data['dG_BACE1']))
-    st.markdown('</div>', unsafe_allow_html=True)
+    # =========================================================
+    # CHỌN HỢP CHẤT
+    # =========================================================
+    if df.empty:
+        st.warning("Thư viện Alkaloid hiện chưa có dữ liệu.")
+        st.stop()
 
-    col_left, col_right = st.columns([1, 1]) 
+    if "selected_compound" not in st.session_state:
+        st.session_state.selected_compound = df["Name"].iloc[0]
+
+    if st.session_state.selected_compound not in df["Name"].values:
+        st.session_state.selected_compound = df["Name"].iloc[0]
+
+    selected_name = st.selectbox(
+        "🧪 Chọn hợp chất cần phân tích:",
+        df["Name"].tolist(),
+        index=df["Name"].tolist().index(
+            st.session_state.selected_compound
+        ),
+        key="module3_compound"
+    )
+
+    st.session_state.selected_compound = selected_name
+
+    selected_data = df[
+        df["Name"] == selected_name
+    ].iloc[0]
+
+    # =========================================================
+    # TRÍCH XUẤT THÔNG SỐ
+    # =========================================================
+    compound_name = selected_data["Name"]
+    formula = get_value(selected_data, ["Formula"])
+
+    mw = get_value(selected_data, ["MW"])
+    logp = get_value(selected_data, ["LogP"])
+    hbd = get_value(selected_data, ["HBD"])
+    hba = get_value(selected_data, ["HBA"])
+
+    dg_bace1 = get_value(
+        selected_data,
+        ["dG_BACE1", "Affinity_BACE1"]
+    )
+
+    dg_ache = get_value(
+        selected_data,
+        ["dG_AChE", "Affinity_AChE"]
+    )
+
+    bbb_logbb = get_value(
+        selected_data,
+        ["BBB_logBB", "LogBB", "BBB_LogBB", "logBB"]
+    )
+
+    bbb_prediction = get_value(
+        selected_data,
+        ["BBB_Permeability"]
+    )
+
+    hia = get_value(
+        selected_data,
+        ["HIA", "Intestinal_Absorption", "Human_Intestinal_Absorption"]
+    )
+
+    ames = get_value(
+        selected_data,
+        ["AMES", "AMES_Toxicity"]
+    )
+
+    skin = get_value(
+        selected_data,
+        ["Skin_Sensitization", "SkinSensitization"]
+    )
+
+    hepatotoxicity = get_value(
+        selected_data,
+        ["Hepatotoxicity", "Liver_Toxicity"]
+    )
+
+    # =========================================================
+    # ĐÁNH GIÁ LIPINSKI
+    # =========================================================
+    violations, available_criteria = lipinski_check(
+        mw, logp, hbd, hba
+    )
+
+    if violations is None:
+        lipinski_text = "Chưa đủ dữ liệu để đánh giá"
+    elif available_criteria == 4:
+        if violations == 0:
+            lipinski_text = "Không vi phạm quy tắc Lipinski"
+        elif violations <= 1:
+            lipinski_text = (
+                f"Có {violations} tiêu chí vi phạm"
+            )
+        else:
+            lipinski_text = (
+                f"Có {violations} tiêu chí vi phạm"
+            )
+    else:
+        lipinski_text = (
+            f"Có {violations} vi phạm trên "
+            f"{available_criteria} tiêu chí có dữ liệu"
+        )
+
+    # =========================================================
+    # THÔNG TIN HỢP CHẤT
+    # =========================================================
+    st.subheader(f"🧪 Thông tin hợp chất: {compound_name}")
+
+    with st.container(border=True):
+        c1, c2, c3 = st.columns(3)
+
+        c1.metric(
+            "Công thức hóa học",
+            format_value(formula)
+        )
+
+        c2.metric(
+            "Khối lượng phân tử (MW)",
+            format_value(mw, " g/mol")
+        )
+
+        c3.metric(
+            "Hệ số phân bố (LogP)",
+            format_value(logp)
+        )
+
+        st.divider()
+
+        c1, c2, c3 = st.columns(3)
+
+        c1.metric("HBD", format_value(hbd))
+        c2.metric("HBA", format_value(hba))
+        c3.metric("Số vi phạm Lipinski", format_value(violations))
+
+        if violations == 0 and available_criteria == 4:
+            st.success(f"**Đánh giá Lipinski:** {lipinski_text}")
+        elif violations is not None:
+            st.warning(f"**Đánh giá Lipinski:** {lipinski_text}")
+        else:
+            st.info(f"**Đánh giá Lipinski:** {lipinski_text}")
+
+        st.caption(
+            "Quy tắc Lipinski hỗ trợ đánh giá đặc điểm hóa lý "
+            "liên quan đến khả năng hấp thu đường uống; "
+            "không phải bằng chứng xác nhận hiệu quả hoặc độ an toàn."
+        )
+
+    # =========================================================
+    # KẾT QUẢ DOCKING VÀ ADMET
+    # =========================================================
+    col_left, col_right = st.columns([1, 1])
+
     with col_left:
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        st.subheader("🎯 Năng lượng liên kết (Affinity)")
-        st.metric("BACE1 ΔG", f"{selected_data['dG_BACE1']} kcal/mol", delta="-8.5 (Veru)", delta_color="inverse")
-        st.metric("AChE ΔG", f"{selected_data['dG_AChE']} kcal/mol", delta="-7.9 (Done)", delta_color="inverse")
-        st.caption("💡 *Ghi chú:* Chỉ số âm càng cao thể hiện khả năng gắn kết càng mạnh.")
-        st.markdown('</div>', unsafe_allow_html=True)
-        
-        bbb_text = "TÍCH CỰC (Có khả năng tác động TW)" if selected_data['BBB_Permeability'] else "HẠN CHẾ (Khả năng xuyên thấp)"
-        if selected_data['BBB_Permeability']: 
-            st.success(f"✅ **Rào máu não (BBB):** {bbb_text}")
-        else: 
-            st.warning(f"⚠️ **Rào máu não (BBB):** {bbb_text}")
+        with st.container(border=True):
+            st.subheader("🎯 Năng lượng liên kết (Affinity)")
+
+            st.metric(
+                "BACE1 ΔG",
+                format_value(dg_bace1, " kcal/mol")
+            )
+
+            st.metric(
+                "AChE ΔG",
+                format_value(dg_ache, " kcal/mol")
+            )
+
+            st.caption(
+                "Giá trị ΔG càng âm thường thể hiện kết quả "
+                "docking thuận lợi hơn trong cùng điều kiện mô phỏng. "
+                "Chỉ số này không trực tiếp chứng minh khả năng ức chế enzyme."
+            )
+
+        st.markdown("#### 🧠 Khả năng qua hàng rào máu não (BBB)")
+
+        if bbb_logbb is not None:
+            st.metric(
+                "Chỉ số log BB",
+                format_value(bbb_logbb)
+            )
+            st.caption(
+                "log BB là chỉ số dự đoán phân bố nồng độ giữa não "
+                "và máu. Giá trị cần được diễn giải theo mô hình "
+                "dự đoán và không thay thế thử nghiệm thực nghiệm."
+            )
+        elif bbb_prediction is not None:
+            st.write(
+                f"**Kết quả dự đoán BBB:** {format_value(bbb_prediction)}"
+            )
+            st.caption(
+                "Kết quả phân loại dự đoán, không phải xác nhận "
+                "khả năng vượt qua hàng rào máu não trên cơ thể sống."
+            )
+        else:
+            st.info("Chưa có dữ liệu dự đoán BBB.")
 
     with col_right:
-        st.markdown('<div class="card" style="height: 100%;">', unsafe_allow_html=True)
-        st.subheader("🕸️ Hồ sơ ADMET Radar")
-        st.plotly_chart(create_admet_radar(selected_data), use_container_width=True)
-        st.caption("🔍 **Radar Chart:** Đánh giá tính chất dược động học đa chiều.")
-        st.markdown('</div>', unsafe_allow_html=True)
+        with st.container(border=True):
+            st.subheader("🕸️ Hồ sơ ADMET Radar")
 
+            try:
+                st.plotly_chart(
+                    create_admet_radar(selected_data),
+                    use_container_width=True
+                )
+                st.caption(
+                    "Biểu đồ thể hiện các thông số ADMET có trong "
+                    "bộ dữ liệu. Hướng và mức độ tốt/xấu của từng "
+                    "chỉ số cần được xem xét theo ý nghĩa riêng."
+                )
+            except Exception:
+                st.info(
+                    "Chưa thể tạo biểu đồ ADMET do thiếu dữ liệu "
+                    "hoặc thông số đầu vào."
+                )
+
+    # =========================================================
+    # BẢNG ADMET
+    # =========================================================
     st.markdown("---")
-    
-    # --- PHẦN NỘI DUNG BÁO CÁO (ĐÃ KHÔI PHỤC ĐẦY ĐỦ) ---
+    st.subheader("🧬 Các thông số ADMET dự đoán")
+
+    admet_rows = [
+        ("Hấp thu qua ruột (HIA)", hia),
+        ("Khả năng qua hàng rào máu não (log BB)", bbb_logbb),
+        ("Độc tính AMES", ames),
+        ("Mẫn cảm da", skin),
+        ("Độc tính gan", hepatotoxicity),
+    ]
+
+    admet_table = pd.DataFrame(
+        [
+            {
+                "Thông số": label,
+                "Giá trị dự đoán": format_value(value)
+            }
+            for label, value in admet_rows
+            if value is not None
+        ]
+    )
+
+    if not admet_table.empty:
+        st.dataframe(
+            admet_table,
+            use_container_width=True,
+            hide_index=True
+        )
+    else:
+        st.info(
+            "Bộ dữ liệu hiện chưa có các thông số ADMET bổ sung "
+            "để hiển thị."
+        )
+
+    st.caption(
+        "Các thông số ADMET là kết quả dự đoán từ mô hình, "
+        "không phải kết quả thử nghiệm độc tính hoặc dược động học."
+    )
+
+    # =========================================================
+    # XUẤT BÁO CÁO
+    # =========================================================
+    st.markdown("---")
+    st.header("📄 Xuất báo cáo phân tích")
+
     current_time = time.strftime("%d/%m/%Y %H:%M:%S")
-    report_text = f"""======================================================================
-             BÁO CÁO PHÂN TÍCH DƯỢC TÍNH PHÂN TỬ - ALKALOTUS PREDICTOR
+
+    report_text = f"""
 ======================================================================
-Dự án: Nghiên cứu In Silico dẫn xuất Alkaloid từ lá sen điều trị Alzheimer
-Tác giả: Quách Gia An 
-Đơn vị: Lớp 11-K30 - Trường THPT Chuyên Hùng Vương
+              PHYTOINSIGHT PLATFORM
+              BÁO CÁO PHÂN TÍCH HỢP CHẤT
+======================================================================
+
+Dự án: Nghiên cứu In Silico tương tác Alkaloid cây sen
+hướng đích AChE và BACE1 liên quan đến bệnh Alzheimer.
+
+Tác giả: Quách Gia An
+Đơn vị: Trường THPT Chuyên Hùng Vương
 Thời gian trích xuất: {current_time}
 
 ----------------------------------------------------------------------
-I. THÔNG TIN HỢP CHẤT (COMPOUND IDENTIFICATION)
+I. THÔNG TIN HỢP CHẤT
 ----------------------------------------------------------------------
-- Tên hợp chất: {selected_data['Name']}
-- Công thức hóa học: {selected_data['Formula']}
+
+Tên hợp chất: {compound_name}
+Công thức hóa học: {format_value(formula)}
 
 ----------------------------------------------------------------------
-II. THÔNG SỐ HÓA LÝ & QUY TẮC LIPINSKI (DRUG-LIKENESS)
+II. THÔNG SỐ HÓA LÝ
 ----------------------------------------------------------------------
-1. Khối lượng phân tử (MW): {selected_data['MW']} g/mol
-2. Hệ số phân bố (LogP): {selected_data['LogP']}
-3. Số liên kết H-Donor (HBD): {selected_data['HBD']}
-4. Số liên kết H-Acceptor (HBA): {selected_data['HBA']}
-=> ĐÁNH GIÁ CHUNG: TUÂN THỦ quy tắc Lipinski để đảm bảo khả năng hấp thụ đường uống.
+
+Khối lượng phân tử (MW): {format_value(mw, " g/mol")}
+Hệ số phân bố (LogP): {format_value(logp)}
+Liên kết Hydrogen Donor (HBD): {format_value(hbd)}
+Liên kết Hydrogen Acceptor (HBA): {format_value(hba)}
+
+Đánh giá Lipinski: {lipinski_text}
+
+Lưu ý: Đánh giá Lipinski dựa trên các thông số hóa lý có sẵn.
+Việc tuân thủ quy tắc này không đồng nghĩa với việc hợp chất
+chắc chắn có khả năng hấp thu tốt hoặc có hiệu quả điều trị.
 
 ----------------------------------------------------------------------
-III. KẾT QUẢ MÔ PHỎNG DOCKING PHÂN TỬ (BINDING AFFINITY)
+III. KẾT QUẢ MÔ PHỎNG DOCKING
 ----------------------------------------------------------------------
-* Mục tiêu 1: Enzyme BACE1 -> Năng lượng tự do Gibbs ΔG: {selected_data['dG_BACE1']} kcal/mol
-* Mục tiêu 2: Enzyme AChE -> Năng lượng tự do Gibbs ΔG: {selected_data['dG_AChE']} kcal/mol
-=> Nhận xét: Hợp chất có ái lực mạnh, khả năng ức chế enzyme mục tiêu cao.
+
+Protein BACE1:
+Năng lượng liên kết dự đoán: {format_value(dg_bace1, " kcal/mol")}
+Chất đối chứng Verubecestat: -8.5 kcal/mol
+
+Protein AChE:
+Năng lượng liên kết dự đoán: {format_value(dg_ache, " kcal/mol")}
+Chất đối chứng Donepezil: -7.9 kcal/mol
+
+Lưu ý: Giá trị Affinity là kết quả dự đoán từ mô phỏng docking.
+Giá trị càng âm thường thể hiện kết quả docking thuận lợi hơn
+trong cùng điều kiện mô phỏng. Không thể dùng riêng chỉ số này
+để khẳng định khả năng ức chế enzyme trên thực nghiệm.
 
 ----------------------------------------------------------------------
-IV. DƯỢC ĐỘNG HỌC & ĐỘ AN TOÀN (ADMET)
+IV. CÁC THÔNG SỐ ADMET DỰ ĐOÁN
 ----------------------------------------------------------------------
-- Khả năng xuyên rào máu não (BBB): {bbb_text}
-- Khả năng hấp thu qua ruột người (HIA): Cao
-- Độc tính: Không gây độc tính cấp tính trong ngưỡng mô phỏng.
+
+Hấp thu qua ruột (HIA): {format_value(hia)}
+Khả năng qua hàng rào máu não (BBB/log BB):
+{format_value(bbb_logbb if bbb_logbb is not None else bbb_prediction)}
+
+Độc tính AMES: {format_value(ames)}
+Mẫn cảm da: {format_value(skin)}
+Độc tính gan: {format_value(hepatotoxicity)}
+
+Lưu ý: Đây là các kết quả dự đoán từ mô hình. Chúng cần được
+kiểm chứng bằng các phương pháp thực nghiệm phù hợp.
+
+----------------------------------------------------------------------
+V. KẾT LUẬN
+----------------------------------------------------------------------
+
+Kết quả phân tích cung cấp thông tin ban đầu về đặc điểm hóa lý,
+năng lượng liên kết dự đoán và các thông số ADMET của hợp chất
+{compound_name}.
+
+Các kết quả In Silico có ý nghĩa định hướng cho việc lựa chọn
+hợp chất và thiết kế nghiên cứu tiếp theo. Chưa thể kết luận
+hợp chất có hiệu quả điều trị Alzheimer nếu chưa có các nghiên
+cứu kiểm chứng bằng thực nghiệm.
 
 ======================================================================
-KẾT LUẬN: Hợp chất {selected_data['Name']} là ứng viên tiềm năng trong việc
-nghiên cứu Alzheimer từ thảo dược tự nhiên.
+              PHYTOINSIGHT PLATFORM
 ======================================================================
 """
-    st.header("🔬 Xuất bản kết quả")
-    st.download_button(label="📥 TẢI BÁO CÁO CHI TIẾT (.TXT)", 
-                       data=report_text, 
-                       file_name=f"AlkaLotus_Report_{selected_data['Name']}.txt", 
-                       mime="text/plain")
+
+    st.download_button(
+        label="📥 TẢI BÁO CÁO PHÂN TÍCH (.TXT)",
+        data=report_text,
+        file_name=f"PhytoInsight_Report_{compound_name}.txt",
+        mime="text/plain",
+        use_container_width=True
+    )
 
 # --- MODULE 4: TƯƠNG ĐỒNG CẤU TRÚC PHÂN TỬ BẰNG TANIMOTO CHUẨN ---
 elif page in ["4. Phân tích cấu trúc", "4. Phân tích Cấu trúc & Tương đồng Đa thông số (Tanimoto Liên tục)"] or "4. Phân tích" in page:
